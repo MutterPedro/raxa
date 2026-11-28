@@ -12,6 +12,8 @@ export interface DBConnection<T extends object = object> {
   filter(filter: Partial<T>): Promise<WithId<T>[]>;
   /** Paged rows passing an arbitrary predicate, in the same order `list` uses. */
   searchPage(predicate: ItemPredicate<T>, page: number, options?: ListOptions): Promise<WithId<T>[]>;
+  /** Every row passing a predicate (no paging — for background workers, not screens). */
+  all(predicate: ItemPredicate<T>): Promise<WithId<T>[]>;
   /** How many rows exist (optionally passing the predicate). */
   count(predicate?: ItemPredicate<T>): Promise<number>;
 }
@@ -88,6 +90,13 @@ export class IndexedDBConnection<T extends object> implements DBConnection<T> {
       .offset((page - 1) * this.pageSize)
       .limit(this.pageSize)
       .toArray()) as WithId<T>[];
+  }
+
+  async all(predicate: ItemPredicate<T>): Promise<WithId<T>[]> {
+    const collection = this.table.filter((obj) => predicate(obj as WithId<T>));
+    const rows = await collection.toArray();
+
+    return rows as WithId<T>[];
   }
 
   count(predicate?: ItemPredicate<T>): Promise<number> {

@@ -19,6 +19,10 @@ export class BillRepository extends BaseRepository<Bill, BillProps> {
     bill.date = new Date(data.date);
     bill.ownerId = data.ownerId;
     bill.synced_at = data.synced_at;
+    bill.uuid = data.uuid;
+    bill.rev = data.rev;
+    bill.updated_at = data.updated_at;
+    bill.deleted_at = data.deleted_at;
 
     return bill;
   }

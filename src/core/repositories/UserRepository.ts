@@ -30,6 +30,10 @@ export class UserRepository extends BaseRepository<User, UserProps> {
     user.firebase_uid = data.firebase_uid ?? '';
     user.photo_url = data.photo_url ?? '';
     user.synced_at = data.synced_at;
+    user.uuid = data.uuid;
+    user.rev = data.rev;
+    user.updated_at = data.updated_at;
+    user.deleted_at = data.deleted_at;
     user.logged_in = this.isLogged(data.id);
     return user;
   }

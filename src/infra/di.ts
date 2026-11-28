@@ -8,4 +8,6 @@ export const TYPES = {
   UserService: Symbol.for('UserService'),
   FirebaseApp: Symbol.for('FirebaseApp'),
   SessionManager: Symbol.for('SessionManager'),
+  SyncTransport: Symbol.for('SyncTransport'),
+  SyncMetaStore: Symbol.for('SyncMetaStore'),
 };

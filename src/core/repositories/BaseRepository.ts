@@ -9,13 +9,24 @@ interface BaseEntity {
   id: number;
 }
 
-/** Rows with sync status: `synced_at` stays undefined while local changes are pending. */
+/** Rows carrying sync bookkeeping: pending state, global id, version and clock. */
 interface SyncedEntity extends BaseEntity {
+  /** Undefined while local changes are pending; the sync worker stamps it on ack. */
   synced_at?: number;
+  /** Global row id (remote document id); assigned at birth, stable across devices. */
+  uuid?: string;
+  /** Last remote revision this device saw (drives the CAS push). */
+  rev?: number;
+  /** Ms of the last write — server clock once a push acked (LWW tie-breaker). */
+  updated_at?: number;
 }
 
 function isSynced(entity: BaseEntity): entity is SyncedEntity {
   return 'synced_at' in entity;
+}
+
+function randomUuid(): string {
+  return globalThis.crypto.randomUUID();
 }
 
 @injectable()
@@ -43,6 +54,11 @@ export abstract class BaseRepository<T extends BaseEntity, P extends object = ob
   abstract fromPlainObject(data: WithId<P>): WithId<T>;
 
   async create(entity: WithId<T>): Promise<WithId<T>> {
+    if (isSynced(entity)) {
+      // Birth stamping; values already set (rows arriving from the server) win.
+      entity.uuid = entity.uuid ?? randomUuid();
+      entity.updated_at = entity.updated_at ?? Date.now();
+    }
     const obj = await this.dbConnection.add(this.toPlainObject(entity));
 
     return this.fromPlainObject(obj);
@@ -53,8 +69,31 @@ export abstract class BaseRepository<T extends BaseEntity, P extends object = ob
     // ever stamps synced_at again.
     if (isSynced(entity)) {
       entity.synced_at = undefined;
+      entity.updated_at = Date.now();
     }
 
+    return this.write(entity);
+  }
+
+  /**
+   * The sync worker's write path: persists the entity exactly as given — payload
+   * plus bookkeeping (`synced_at`/`rev`/`updated_at`) — without dirtying it.
+   */
+  async applyRemote(entity: T): Promise<WithId<T>> {
+    return this.write(entity);
+  }
+
+  /** Stamp the outcome of a CAS push ack without touching the row's payload. */
+  async markSynced(id: number, { rev, syncedAt }: { rev: number; syncedAt: number }): Promise<void> {
+    await this.dbConnection.update(id, { synced_at: syncedAt, rev, updated_at: syncedAt });
+  }
+
+  /** Rebase the CAS token after the remote row moved on, leaving the row dirty. */
+  async setBaseRev(id: number, rev: number): Promise<void> {
+    await this.dbConnection.update(id, { rev });
+  }
+
+  private async write(entity: T): Promise<WithId<T>> {
     if (!entity.id || entity.id <= 0) {
       //@ts-ignore
       delete entity.id;
@@ -64,6 +103,12 @@ export abstract class BaseRepository<T extends BaseEntity, P extends object = ob
     await this.dbConnection.update(entity.id, this.toPlainObject(entity));
     const updated = await this.getById(entity.id);
     return updated!;
+  }
+
+  /** Unpaged scan — the sync worker must never miss rows behind a page. */
+  async find(predicate: ItemPredicate<P>): Promise<WithId<T>[]> {
+    const rawList = await this.dbConnection.all(predicate);
+    return rawList.map((data) => this.fromPlainObject(data));
   }
 
   async list(page: number, options?: ListOptions): Promise<WithId<T>[]> {

@@ -71,6 +71,10 @@ export class MemoryDBConnection<T extends object> implements DBConnection<T> {
     );
   }
 
+  async all(predicate: ItemPredicate<T>): Promise<WithId<T>[]> {
+    return this.items.filter((item) => predicate(item));
+  }
+
   async count(predicate?: ItemPredicate<T>): Promise<number> {
     return predicate ? this.items.filter((item) => predicate(item)).length : this.items.length;
   }

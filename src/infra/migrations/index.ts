@@ -1,4 +1,4 @@
-import Dexie from 'dexie';
+import Dexie, { Transaction } from 'dexie';
 import { TABLES } from '../../core/utils/decorators/database';
 
 import '../../core/entities';
@@ -31,6 +31,34 @@ function createStores(tables: { [s: string]: Record<number, string> }, versions:
   }
 
   Object.entries(storesVersions).forEach(([version, stores]) => {
-    db.version(Number(version)).stores(stores);
+    const dbVersion = db.version(Number(version));
+    dbVersion.stores(stores);
+    if (Number(version) === SYNC_BACKFILL_VERSION) {
+      dbVersion.upgrade(backfillSyncColumns);
+    }
   });
+}
+
+// Schema v5 introduces the sync columns (uuid/rev/updated_at/deleted_at). Rows
+// written before the upgrade need a uuid and an updated_at so the sync worker can
+// push them on its first cycle (docs/entities-sync.md §5).
+const SYNC_BACKFILL_VERSION = 5;
+const SYNC_BACKFILL_TABLES = ['bill', 'expense', 'user'];
+
+function backfillSyncColumns(tx: Transaction) {
+  return Promise.all(
+    SYNC_BACKFILL_TABLES.map((name) =>
+      tx
+        .table(name)
+        .toCollection()
+        .modify((row: Record<string, unknown>) => {
+          if (row.uuid === undefined) {
+            row.uuid = globalThis.crypto.randomUUID();
+          }
+          if (row.updated_at === undefined) {
+            row.updated_at = Date.now();
+          }
+        }),
+    ),
+  );
 }
