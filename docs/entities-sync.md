@@ -1,7 +1,8 @@
-# Entities sync — design (draft)
+# Entities sync — design
 
-Status: **draft for review** (2026-11-28). Unblocks: multi-device sync, the agent
-headless API (phase 2 of `Make it Agent Friendly`), and the friends concept.
+Status: **reviewed 2026-11-28 — open questions resolved (§14), ready for M1.**
+Unblocks: multi-device sync, the agent headless API (phase 2 of
+`Make it Agent Friendly`), and the friends concept.
 Companion ticket: `Integrate Firebase → Implement entities sync`.
 
 ## 1. Goal
@@ -68,6 +69,14 @@ ints. Mapping rules:
     typed them; they replicate as the owner's contacts, not as global entities.
     This also answers "we cannot sync all users locally": friends will sync only the
     account-user profiles referenced by shared bills.
+- **Contact identity is the email** (decided in review): email is unique per owner.
+  Two devices creating "Ana" with the _same_ email produce one contact (dedup below);
+  with _different_ emails they are genuinely two people and stay two rows. Contacts
+  without email are never deduped — duplicates there are accepted (v1), a manual
+  merge UX is a later concern.
+  Dedup is structural, not a merge: contacts **with** email replicate under a
+  deterministic doc id (the normalized email, §4), so both devices write the same
+  document and the CAS naturally serializes them.
 
 ## 4. Firestore layout
 
@@ -75,8 +84,11 @@ ints. Mapping rules:
 users/{firebaseUid}                          → public-ish profile
   { name, photoUrl, updatedAt }              (written only by its owner)
 
-users/{ownerUid}/contacts/{uuid}             → private typed participants
-  { name, email, rev, deleted, updatedAt }
+users/{ownerUid}/contacts/{uuid | emailKey}   → private typed participants
+  { name, email, rev, deleted, updatedAt }    → emailKey = normalized email when set
+                                                (dedup by construction, §3; a local
+                                                uuid always exists too — the local
+                                                id space never depends on email)
 
 bills/{uuid}
   { name, date, ownerUid,
@@ -109,8 +121,9 @@ New decorated fields (new version number — never edit v4 in place, see AGENTS.
 
 - `rev` — the **last remote revision this device saw** (0/absent = never synced).
 - `updated_at` — local wall clock ms set on every write (repository `save`/`create`
-  stamps it alongside resetting `synced_at`); it is the LWW tie-breaker and the pull
-  cursor operand.
+  stamps it alongside resetting `synced_at`); the LWW tie-breaker and the pull cursor
+  operand. Overwritten with the server timestamp on push ack (§6), so synced rows
+  carry server-clock values.
 - `deleted_at` — tombstone (see §8).
 - `kind` — `'expense' | 'payment'`, absent = `'expense'`: the Quitar ticket's schema
   question is settled here, one migration for both. Payments reuse
@@ -132,20 +145,26 @@ txn:
       abort → OUT OF SYNC (§7 merge)
   else:
       set(doc, payload, rev = (remote.rev ?? 0) + 1, updatedAt = serverTimestamp())
-on commit:
-  local.synced_at = now, local.rev = (remote.rev ?? 0) + 1
+on commit (ack = { rev, serverDate }):
+  local.rev = ack.rev
+  local.synced_at = ack.serverDate
+  local.updated_at = ack.serverDate   # rewrite-after-ack (decided in review)
 ```
 
 Notes on the chosen semantics:
 
+- **Rewrite-after-ack:** the row's `updated_at` is overwritten with the server's
+  timestamp on ack (an ack write that, unlike normal repository writes, does _not_
+  clear `synced_at`). Stored values therefore become server-clock values for every
+  ever-synced row, so LWW comparisons between devices are effectively skew-free;
+  only rows never pushed anywhere carry a local clock.
 - `remote.rev != local.rev` (not `<`) is the honest lock: any drift since we last saw
   the row means our base is stale, even if our own counter raced ahead.
 - A row we created and no one else touched always succeeds (remote absent → create).
 - Two devices offline-editing the same row: first push wins, second is rejected
   exactly as specified ("remote version ≥ our lock → out of sync").
-- Clock skew can only misorder genuinely concurrent same-row edits (LWW below);
-  Firestore's server timestamp is the record's `updatedAt`, so the _cursor_ is
-  skew-free even if the tie-break isn't.
+- Clock skew can therefore only misorder two _never-pushed_ same-row edits; once a
+  device acks, the server clock owns `updated_at`.
 
 ## 7. Merge policy on a rejected CAS (and on pull)
 
@@ -154,9 +173,10 @@ Applied row-wise, in order:
 1. **Deleted wins.** `deleted_at` on either side kills the row locally.
 2. **Set-merge exception:** `participantUuids` is the add-wins union of both sides —
    cheap insurance for the field where losing a contribution is least acceptable.
-3. **Scalars: last-writer-wins** by `updated_at` (local clocks; accepted trade-off).
-   The loser's scalar changes are gone — documented failure mode: two devices editing
-   the same bill name offline → newest clock wins.
+3. **Scalars: last-writer-wins** by `updated_at` — server-clock values for any row
+   that ever acked a push (§6 rewrite-after-ack), local clock only for never-pushed
+   rows. The loser's scalar changes are gone — documented failure mode: two devices
+   editing the same bill name offline → newest timestamp wins.
 4. Take the survivor's `rev` as the new base; the merged row becomes dirty (cleared
    `synced_at`) so the next cycle pushes it with a fresh CAS attempt.
 
@@ -193,50 +213,96 @@ spine, since merge is one function behind the port.
   Dexie table (or localStorage; pick in implementation).
 - Failure is per-row: a row that errors keeps `synced_at` unset and retries next
   cycle; ≥3 consecutive failures for the same row surface one toast (non-blocking).
-- Login is just a full cursor reset (pull everything fresh); logout stops the worker
-  and clears only synced state, never local rows.
+- **Login policies** (decided in review):
+  - _First login on this device_ (logged out → uid X): adopt — cursors start at 0,
+    pull everything, and unsynced local rows flow up after; the existing
+    claim/adopt flows keep mapping identities.
+  - _Account switch_ (logged in as uid Y ≠ the last synced uid): **nuke all local
+    entity tables** (bills, expenses, users), reset cursors, and pull Y's data from
+    Firestore. Unsynced changes of X are discarded on purpose — switching accounts
+    is explicitly "this device now mirrors Y".
+  - _Logout_: stops the worker and leaves local rows (today's logged-out browsing
+    stays untouched); the wipe only happens when a _different_ account logs in.
 
-## 10. App Check + security
+## 10. Cache strategy — local-first, refresh in background (decided in review)
+
+Dexie _is_ the cache: the app renders exclusively from it and the network never sits
+in a render path. Formalized as three invariants:
+
+1. **Reads never block on the network.** Boot, route changes and bill-detail opens
+   render from local rows immediately — even when the rows are a day stale or empty.
+   There is no "loading spinner because Firestore is thinking" state; `LoadingGauge`
+   only covers local async (IndexedDB queries).
+2. **Every remote refresh flows through `SyncService`** (single writer for remote →
+   local). No component, screen or lazy fetch reads Firestore directly; the lazy
+   profile fetch (§3) is a `SyncService` method that caches the profile as a local
+   user row and is itself fire-and-forget — the UI shows the row when it lands.
+3. **`raxa:synced` is the only invalidation signal.** Visible screens subscribe to it
+   and refetch from Dexie (stale-while-revalidate: show cached, silently refresh,
+   re-render on change). The event carries nothing; refetch is cheap because reads
+   are local.
+
+Refresh triggers, in one place (the worker's scheduler):
+
+- boot right after `restoreSession()` (render first, cycle behind it);
+- login / account switch (above);
+- `online` event, and `visibilitychange` → visible when the last cycle is older than
+  30s (coming back to a backgrounded tab refreshes in the background);
+- 60s ticker while online;
+- debounced 5s after any local write (push-focused cycle).
+
+Deliberately **no** staleness badge or pull-to-refresh in v1 — the background
+refresh makes the data "eventually current" and the existing offline banner covers
+the only case the user can perceive. A manual "Sincronizar" affordance and an
+"última sincronização às …" line are easy follow-ups, not prerequisites.
+
+## 11. App Check + security
 
 - Turn on App Check (reCAPTCHA Enterprise for web) and enforce it on Firestore —
   the "agent friendly" headless API phase 2 will need an explicit bypass story
   (debug token per user token), design it with that ticket.
 - Rules v1 are owner-only (§4); no anonymous access. Reads of profiles require auth.
 
-## 11. Testing strategy
+## 12. Testing strategy
 
 - **Unit (core gate, 95%+):** `SyncService` against `SyncTransportFake` — CAS
   success/reject, merge order (tombstone > set-merge > LWW), tombstone shortcut,
-  cursor advance, lazy user fetch, cycle mutex. This is where the distributed-systems
-  invariants live; they do not need Firebase.
+  cursor advance, lazy user fetch, cycle mutex, ack rewrite of `updated_at`,
+  account-switch wipe (different uid → tables empty → pull applied). This is where
+  the distributed-systems invariants live; they do not need Firebase.
 - **Integration (Playwright):** Firestore emulator against real Dexie — create on
   device A, see it on device B; concurrent same-row edits converge after two cycles.
 - **BDD:** one `SyncAcrossDevices` feature (login → add bill → "other device" sees it),
   mirroring `SessionRestore.feature`.
 - **Visual:** unaffected (no UI changes until the hint/toast work).
 
-## 12. Milestones
+## 13. Milestones
 
 - **M1 — skeleton:** schema v5 (`uuid`/`rev`/`updated_at`/`deleted_at`/`kind`),
   `SyncTransport` port + fake, `SyncService` with pull+push for bills only.
 - **M2 — full push:** expenses + contacts, tombstones, bill-create rollback flows green.
 - **M3 — full pull + merge:** cursors, lazy profile fetch, `raxa:synced` refetch wiring.
 - **M4 — convergence:** emulator integration + BDD suites, retry/failure toast.
-- **M5 — hardening:** App Check enforcement, purge story, rules review.
+- **M5 — hardening:** App Check enforcement, account-switch wipe (§9), purge story,
+  rules review.
 
 Friends, in-feed agent API, and Quitar's division math each build on top without
 revisiting this design; the one thing to remember when friends start is that
 `memberUids` must grow and expenses must become queryable per member (denormalize
 `memberUids` onto expense docs at that point, not before).
 
-## 13. Open questions
+## 14. Decisions (resolved in the 2026-11-28 review)
 
-- Contact dedupe: two devices independently create "Ana" (no email) → two uuids →
-  two contacts that sync as distinct. Merge by email when present; manual merge UX
-  later. Acceptable for v1?
-- LWW clock policy: keep wall-clock `updated_at`, or stamp pushes with a server-seen
-  order and re-write `updated_at` from `updatedAt` after ack (kills most skew)?
-- Should tombstoned bills keep appearing in a "recently deleted" undo for a while
-  after sync (undo UX vs tombstone invisibility)?
-- Multi-account on one device (two uids in one IndexedDB): out of scope until
-  login supports switching.
+- **Contact dedupe:** email is the unique constraint — different emails are different
+  Anas and stay separate rows; same email is one contact by construction
+  (deterministic doc id, §3/§4). No-email duplicates are accepted for v1.
+- **LWW clock policy:** rewrite-after-ack — `updated_at` is overwritten with the
+  server timestamp on every push ack (§6), so synced rows compare on the server clock.
+- **Tombstone undo window:** none — deleted means gone, keep it simple. (A future
+  "archive" feature is a separate concern to design when it comes up.)
+- **Multi-account on one device:** changing account nukes all local entities and pulls
+  the logged-in user's rows from Firebase (§9). First login still adopts local data.
+
+Remaining (small, non-blocking): purge of old tombstones (scheduled function vs
+leave-forever), and where `sync_meta` cursors live (Dexie table vs localStorage) —
+both are implementation-time picks.
