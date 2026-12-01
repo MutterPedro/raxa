@@ -1,11 +1,23 @@
-import { BillPushPayload, BillRecord, PushResult, SyncTransport } from '../../../src/core/sync/SyncTransport';
+import {
+  BillPushPayload,
+  BillRecord,
+  ContactPushPayload,
+  ContactRecord,
+  ExpensePushPayload,
+  ExpenseRecord,
+  PushResult,
+  SyncTransport,
+} from '../../../src/core/sync/SyncTransport';
 
 /**
- * In-memory "server" for sync tests: bill docs plus a deterministic clock.
- * Tests mutate `docs` directly to simulate another device having written.
+ * In-memory "server" for sync tests: bill, expense and contact docs plus a
+ * deterministic clock. Tests mutate the `*Docs` arrays directly to simulate
+ * another device having written.
  */
 export class SyncTransportFake implements SyncTransport {
   public readonly docs: BillRecord[] = [];
+  public readonly expenseDocs: ExpenseRecord[] = [];
+  public readonly contactDocs: ContactRecord[] = [];
   /** How many pull/push calls the service made (assert "no-ops" with these). */
   public pulls = 0;
   public pushes = 0;
@@ -31,11 +43,65 @@ export class SyncTransportFake implements SyncTransport {
     return record;
   }
 
+  /** Places an expense doc of a bill the owner shares (device B wrote it). */
+  seedExpense(doc: Partial<ExpenseRecord> & { uuid: string; billUuid: string }): ExpenseRecord {
+    const record: ExpenseRecord = {
+      name: 'Seeded expense',
+      amount: 100,
+      date: '2026-01-01T00:00:00.000Z',
+      payerUuid: 'uuid-payer',
+      participantUuids: ['uuid-payer'],
+      rev: 1,
+      updatedAt: ++this.serverClock,
+      deleted: false,
+      ...doc,
+    };
+    this.expenseDocs.push(record);
+
+    return record;
+  }
+
+  /** Places a contact doc of this owner (device B wrote it). */
+  seedContact(doc: Partial<ContactRecord> & { uuid: string; ownerUid: string }): ContactRecord {
+    const record: ContactRecord = {
+      emailKey: doc.uuid,
+      name: 'Seeded contact',
+      email: '',
+      photo_url: '',
+      rev: 1,
+      updatedAt: ++this.serverClock,
+      deleted: false,
+      ...doc,
+    };
+    this.contactDocs.push(record);
+
+    return record;
+  }
+
   pullBills(ownerUid: string, since: number): Promise<BillRecord[]> {
     this.pulls++;
 
     return Promise.resolve(
       this.docs.filter((doc) => doc.ownerUid === ownerUid && doc.updatedAt > since).map((doc) => ({ ...doc })),
+    );
+  }
+
+  pullExpenses(ownerUid: string, since: number): Promise<ExpenseRecord[]> {
+    this.pulls++;
+    const ownedBills = new Set(this.docs.filter((bill) => bill.ownerUid === ownerUid).map((bill) => bill.uuid));
+
+    return Promise.resolve(
+      this.expenseDocs
+        .filter((doc) => ownedBills.has(doc.billUuid) && doc.updatedAt > since)
+        .map((doc) => ({ ...doc })),
+    );
+  }
+
+  pullContacts(ownerUid: string, since: number): Promise<ContactRecord[]> {
+    this.pulls++;
+
+    return Promise.resolve(
+      this.contactDocs.filter((doc) => doc.ownerUid === ownerUid && doc.updatedAt > since).map((doc) => ({ ...doc })),
     );
   }
 
@@ -50,12 +116,48 @@ export class SyncTransportFake implements SyncTransport {
     const rev = (doc?.rev ?? 0) + 1;
     const serverDate = ++this.serverClock;
     const record: BillRecord = { ...payload, rev, updatedAt: serverDate };
-    if (doc) {
-      Object.assign(doc, record);
-    } else {
-      this.docs.push(record);
-    }
+    this.upsert(doc, this.docs, record);
 
     return Promise.resolve({ ok: true, rev, serverDate });
+  }
+
+  pushExpense(payload: ExpensePushPayload, baseRev: number | undefined): Promise<PushResult<ExpenseRecord>> {
+    this.pushes++;
+    const doc = this.expenseDocs.find((d) => d.uuid === payload.uuid);
+
+    if (doc && doc.rev !== baseRev) {
+      return Promise.resolve({ ok: false, remote: { ...doc } });
+    }
+
+    const rev = (doc?.rev ?? 0) + 1;
+    const serverDate = ++this.serverClock;
+    const record: ExpenseRecord = { ...payload, rev, updatedAt: serverDate };
+    this.upsert(doc, this.expenseDocs, record);
+
+    return Promise.resolve({ ok: true, rev, serverDate });
+  }
+
+  pushContact(payload: ContactPushPayload, baseRev: number | undefined): Promise<PushResult<ContactRecord>> {
+    this.pushes++;
+    const doc = this.contactDocs.find((d) => d.emailKey === payload.emailKey);
+
+    if (doc && doc.rev !== baseRev) {
+      return Promise.resolve({ ok: false, remote: { ...doc } });
+    }
+
+    const rev = (doc?.rev ?? 0) + 1;
+    const serverDate = ++this.serverClock;
+    const record: ContactRecord = { ...payload, rev, updatedAt: serverDate };
+    this.upsert(doc, this.contactDocs, record);
+
+    return Promise.resolve({ ok: true, rev, serverDate });
+  }
+
+  private upsert<T extends { uuid: string }>(found: T | undefined, store: T[], record: T): void {
+    if (found) {
+      Object.assign(found, record);
+    } else {
+      store.push(record);
+    }
   }
 }

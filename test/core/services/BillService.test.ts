@@ -735,4 +735,79 @@ describe('BillService.ts', function () {
       expect(updated!.payerId).toBe(1);
     });
   });
+
+  describe('tombstone deletes', function () {
+    it('should tombstone a synced bill, hiding it from every read while the row waits to replicate #unit', async function () {
+      const billConn = MemoryDBConnection.build<BillProps>();
+      const expenseConn = MemoryDBConnection.build<ExpenseProps>();
+      const service = buildBillService({ billConn, expenseConn });
+      const bill = await service.createBill({ name: 'Jantar' });
+      const expense = await service.addExpense(bill.id, {
+        name: 'Pizza',
+        amount: 50,
+        date: new Date().toISOString(),
+        participantIds: [1],
+        payerId: 1,
+      });
+      billConn.items.find((b) => b.id === bill.id)!.rev = 1; // exists on the server
+      expenseConn.items.find((e) => e.id === expense.id)!.rev = 1;
+
+      await service.deleteBill(bill.id);
+
+      expect(billConn.items.find((b) => b.id === bill.id)!.deleted_at).toBeDefined();
+      expect(expenseConn.items.find((e) => e.id === expense.id)!.deleted_at).toBeDefined();
+      expect(await service.getBills()).toHaveLength(0);
+      expect(await service.getBills(1, { search: 'Jantar' })).toHaveLength(0);
+      expect(await service.countBills()).toBe(0);
+      expect(await service.countBills({ search: 'Jantar' })).toBe(0);
+      expect(await service.getById(bill.id)).toBeNull();
+      expect(await service.getExpenses(bill.id)).toHaveLength(0);
+      expect(await service.getExpensesPage(bill.id, 1)).toHaveLength(0);
+      expect(await service.countExpenses(bill.id)).toBe(0);
+      expect(await service.getTotal(bill.id)).toBe(0);
+    });
+
+    it('should ignore a delete of an unknown bill and re-deletes of a tombstone #unit', async function () {
+      const billConn = MemoryDBConnection.build<BillProps>();
+      const service = buildBillService({ billConn });
+      const bill = await service.createBill({ name: 'Jantar' });
+      billConn.items.find((b) => b.id === bill.id)!.rev = 1;
+
+      await service.deleteBill(99_999);
+      await service.deleteBill(bill.id);
+      const firstTombstone = billConn.items.find((b) => b.id === bill.id)!.deleted_at;
+      await service.deleteBill(bill.id); // already gone for readers: no re-write
+
+      expect(billConn.items.find((b) => b.id === bill.id)!.deleted_at).toBe(firstTombstone);
+    });
+
+    it('should tombstone a synced expense without touching its siblings #unit', async function () {
+      const expenseConn = MemoryDBConnection.build<ExpenseProps>();
+      const service = buildBillService({ expenseConn });
+      const doomed = await service.addExpense(1, {
+        name: 'Errada',
+        amount: 10,
+        date: new Date().toISOString(),
+        participantIds: [1],
+        payerId: 1,
+      });
+      const sibling = await service.addExpense(1, {
+        name: 'Certa',
+        amount: 20,
+        date: new Date().toISOString(),
+        participantIds: [1],
+        payerId: 1,
+      });
+      expenseConn.items.find((e) => e.id === doomed.id)!.rev = 1;
+
+      await service.deleteExpense(doomed.id);
+      await service.deleteExpense(doomed.id); // already a tombstone: no re-write
+      await service.deleteExpense(99_999); // unknown id: resolves quietly
+
+      expect(expenseConn.items.find((e) => e.id === doomed.id)!.deleted_at).toBeDefined();
+      expect(expenseConn.items.find((e) => e.id === sibling.id)!.deleted_at).toBeUndefined();
+      expect(await service.getExpenses(1)).toHaveLength(1);
+      expect(await service.getTotal(1)).toBe(20);
+    });
+  });
 });

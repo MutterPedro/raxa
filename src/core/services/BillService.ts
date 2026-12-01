@@ -9,6 +9,7 @@ import { ExpenseRepository } from '../repositories/ExpenseRepository';
 import { WithId } from '../../@types/utils';
 import User from '../entities/User';
 import { buildNameMatcher } from '../utils/search';
+import { alive } from '../utils/deleted';
 import { UserService } from './UserService';
 
 @injectable()
@@ -34,28 +35,56 @@ export class BillService {
    */
   async getBills(page: number = 1, opts: { search?: string } = {}): Promise<Bill[]> {
     const term = opts.search?.trim();
-    return term
-      ? this.billRepo.searchPage(buildNameMatcher(term), page, { newestFirst: true })
-      : this.billRepo.list(page, { newestFirst: true });
+    const matcher = term ? buildNameMatcher(term) : undefined;
+    return this.billRepo.searchPage((bill) => alive(bill) && (!matcher || matcher(bill)), page, {
+      newestFirst: true,
+    });
   }
 
   /** How many bills match the same filter — the feed decides "more pages" from this. */
   async countBills(opts: { search?: string } = {}): Promise<number> {
     const term = opts.search?.trim();
-    return this.billRepo.count(term ? buildNameMatcher(term) : undefined);
+    const matcher = term ? buildNameMatcher(term) : undefined;
+    return this.billRepo.count((bill) => alive(bill) && (!matcher || matcher(bill)));
   }
 
   async deleteBill(billId: number): Promise<void> {
-    // The expenses go with the bill: orphans would skew the totals and divisions of
-    // any bill that later reuses the id. They are deleted first so a failed cascade
-    // leaves the bill around for a retry instead of silently orphaning them.
-    const expenses = await this.expenseRepo.filter({ billId });
-    await Promise.all(expenses.map((expense) => this.expenseRepo.delete(expense.id)));
-    await this.billRepo.delete(billId);
+    const bill = await this.billRepo.getById(billId);
+    if (!bill) return;
+
+    // The expenses go with the bill first: orphans would skew the totals and
+    // divisions of any bill that later reuses the id (deletes cascade per row —
+    // never-synced ones go away for good, synced ones tombstone, §8).
+    const expenses = await this.getExpenses(billId);
+    await Promise.all(expenses.map((expense) => this.removeExpense(expense)));
+    await this.removeBill(bill);
   }
 
   async deleteExpense(expenseId: number): Promise<void> {
-    await this.expenseRepo.delete(expenseId);
+    const expense = await this.expenseRepo.getById(expenseId);
+    if (!expense) return;
+    await this.removeExpense(expense);
+  }
+
+  /** A row the server never had (absent CAS token) disappears outright. */
+  private async removeBill(row: WithId<Bill>): Promise<void> {
+    if (row.deleted_at !== undefined) return;
+    if (row.rev === undefined) {
+      await this.billRepo.delete(row.id);
+      return;
+    }
+    row.deleted_at = Date.now();
+    await this.billRepo.save(row);
+  }
+
+  private async removeExpense(row: WithId<Expense>): Promise<void> {
+    if (row.deleted_at !== undefined) return;
+    if (row.rev === undefined) {
+      await this.expenseRepo.delete(row.id);
+      return;
+    }
+    row.deleted_at = Date.now();
+    await this.expenseRepo.save(row);
   }
 
   async addExpense(billId: number, expenseData: Omit<ExpenseProps, 'billId'>): Promise<Expense> {
@@ -94,7 +123,7 @@ export class BillService {
 
   async getExpenses(billId: number): Promise<Expense[]> {
     const expenses = await this.expenseRepo.filter({ billId });
-    return expenses;
+    return expenses.filter(alive);
   }
 
   /**
@@ -113,7 +142,7 @@ export class BillService {
   private billExpensesMatcher(billId: number, search?: string): (expense: WithId<ExpenseProps>) => boolean {
     const term = search?.trim();
     const nameMatcher = term ? buildNameMatcher(term) : undefined;
-    return (expense) => expense.billId === billId && (!nameMatcher || nameMatcher(expense));
+    return (expense) => alive(expense) && expense.billId === billId && (!nameMatcher || nameMatcher(expense));
   }
 
   async getTotal(billId: number): Promise<number> {
@@ -123,7 +152,8 @@ export class BillService {
   }
 
   async getById(billId: number): Promise<WithId<Bill> | null> {
-    return this.billRepo.getById(billId);
+    const bill = await this.billRepo.getById(billId);
+    return bill && alive(bill) ? bill : null;
   }
 
   /** Partial update of a bill; returns null when the bill does not exist. */

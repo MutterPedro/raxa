@@ -4,6 +4,7 @@ import { ExpenseRepository } from '../repositories/ExpenseRepository';
 import { UserRepository } from '../repositories/UserRepository';
 import User, { UserProps } from '../entities/User';
 import { ExpenseProps } from '../entities/Expense';
+import { alive } from '../utils/deleted';
 import { synchronized } from '../utils/decorators';
 
 import type { SessionCredentials } from '../../infra/SessionManager';
@@ -48,7 +49,8 @@ export class UserService {
   }
 
   async getUsers(): Promise<User[]> {
-    return this.userRepo.list(1);
+    const users = await this.userRepo.list(1);
+    return users.filter(alive);
   }
 
   async getByIds(ids: number[]): Promise<User[]> {

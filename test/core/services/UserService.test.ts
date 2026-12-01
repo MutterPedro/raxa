@@ -150,6 +150,17 @@ describe('UserService.ts', function () {
       expect(users).toHaveLength(3);
     });
 
+    it('should hide tombstoned users from the list #unit', async function () {
+      const { conn, service } = arrange();
+      const alive = await service.createUser({ name: 'ana', email: 'ana@email.com' });
+      const gone = await service.createUser({ name: 'beto', email: 'beto@email.com' });
+      conn.items.find((u) => u.id === gone.id)!.deleted_at = Date.now();
+
+      const users = await service.getUsers();
+
+      expect(users.map((u) => u.id)).toEqual([alive.id]);
+    });
+
     it('should sign up the self user #unit', async function () {
       const { conn, service } = arrange();
       for (let i = 0; i < 5; i++) {

@@ -1,11 +1,22 @@
 import { inject, injectable } from 'inversify';
 
 import { TYPES } from '../../infra/di';
-import type { BillPushPayload, BillRecord, SyncTransport } from '../sync/SyncTransport';
+import type {
+  BillPushPayload,
+  BillRecord,
+  ContactPushPayload,
+  ContactRecord,
+  ExpensePushPayload,
+  ExpenseRecord,
+  SyncTransport,
+} from '../sync/SyncTransport';
 import type { SyncMetaStore } from '../sync/SyncMetaStore';
 import { BillRepository } from '../repositories/BillRepository';
+import { ExpenseRepository } from '../repositories/ExpenseRepository';
+import { UserRepository } from '../repositories/UserRepository';
 import { WithId } from '../../@types/utils';
 import Bill from '../entities/Bill';
+import Expense from '../entities/Expense';
 import User from '../entities/User';
 import { UserService } from './UserService';
 
@@ -37,6 +48,8 @@ export interface SyncCycleResult {
 export class SyncService {
   constructor(
     @inject(TYPES.BillRepository) private readonly billRepo: BillRepository,
+    @inject(TYPES.ExpenseRepository) private readonly expenseRepo: ExpenseRepository,
+    @inject(TYPES.UserRepository) private readonly userRepo: UserRepository,
     @inject(TYPES.UserService) private readonly userService: UserService,
     @inject(TYPES.SyncTransport) private readonly transport: SyncTransport,
     @inject(TYPES.SyncMetaStore) private readonly meta: SyncMetaStore,
@@ -49,9 +62,14 @@ export class SyncService {
       // No account bound: logged-out browsing keeps working, nothing to replicate.
       return result;
     }
+    const ownerUid = logged.firebase_uid;
 
     await this.pullBills(logged, result);
-    await this.pushBills(logged.firebase_uid, result);
+    // Push order is dependency order: people before expenses referencing them,
+    // bills before expenses nested under them.
+    await this.pushContacts(ownerUid, result);
+    await this.pushBills(ownerUid, result);
+    await this.pushExpenses(result);
     return result;
   }
 
@@ -135,6 +153,151 @@ export class SyncService {
     await this.billRepo.setBaseRev(row.id, remote.rev);
   }
 
+  /**
+   * Contact rows (accounts excluded — those replicate through the account doc,
+   * not here). Identity is the normalized email when there is one, the uuid
+   * otherwise (§14), so two devices adding "ana@x.com" converge on one doc.
+   */
+  private async pushContacts(ownerUid: string, result: SyncCycleResult): Promise<void> {
+    const dirty = await this.userRepo.find((u) => u.synced_at === undefined && !u.firebase_uid);
+
+    for (const row of dirty) {
+      const deleted = row.deleted_at !== undefined;
+      if (deleted && row.rev === undefined) {
+        await this.userRepo.delete(row.id); // never existed remotely, nothing to tombstone (§8)
+        continue;
+      }
+
+      const outcome = await this.transport.pushContact(this.contactPayload(row, ownerUid), row.rev);
+      if (outcome.ok) {
+        if (deleted) {
+          await this.userRepo.delete(row.id);
+        } else {
+          await this.userRepo.markSynced(row.id, { rev: outcome.rev, syncedAt: outcome.serverDate });
+        }
+        result.pushed++;
+      } else {
+        result.conflicts++;
+        await this.resolveContactConflict(row, outcome.remote);
+      }
+    }
+  }
+
+  private async resolveContactConflict(row: WithId<User>, remote: ContactRecord): Promise<void> {
+    if (remote.deleted) {
+      await this.userRepo.delete(row.id);
+      return;
+    }
+    if (this.localClock(row) < remote.updatedAt) {
+      row.name = remote.name;
+      row.email = remote.email;
+      row.photo_url = remote.photo_url;
+      row.rev = remote.rev;
+      row.synced_at = remote.updatedAt;
+      row.updated_at = remote.updatedAt;
+      await this.userRepo.applyRemote(row);
+      return;
+    }
+    await this.userRepo.setBaseRev(row.id, remote.rev);
+  }
+
+  /**
+   * Expenses travel with uuid references, resolved from the local ints at push
+   * time. A row whose bill or people have no uuid yet (pre-v5 leftovers under
+   * test, or hand-seeded fixtures) stays dirty instead of pushing a bad doc.
+   */
+  private async pushExpenses(result: SyncCycleResult): Promise<void> {
+    const dirty = await this.expenseRepo.find((e) => e.synced_at === undefined);
+    const [bills, users] = await Promise.all([this.billRepo.find(() => true), this.userRepo.find(() => true)]);
+    const uuids = new Map<number, string | undefined>(
+      [...bills, ...users].map((row) => [row.id, row.uuid] as [number, string | undefined]),
+    );
+
+    for (const row of dirty) {
+      const deleted = row.deleted_at !== undefined;
+      if (deleted && row.rev === undefined) {
+        await this.expenseRepo.delete(row.id); // never existed remotely, nothing to tombstone (§8)
+        continue;
+      }
+
+      const payload = this.expensePayload(row, uuids);
+      if (!payload) continue; // references unresolved: retry in a later cycle
+
+      const outcome = await this.transport.pushExpense(payload, row.rev);
+      if (outcome.ok) {
+        if (deleted) {
+          await this.expenseRepo.delete(row.id);
+        } else {
+          await this.expenseRepo.markSynced(row.id, { rev: outcome.rev, syncedAt: outcome.serverDate });
+        }
+        result.pushed++;
+      } else {
+        result.conflicts++;
+        await this.resolveExpenseConflict(row, outcome.remote);
+      }
+    }
+  }
+
+  private async resolveExpenseConflict(row: WithId<Expense>, remote: ExpenseRecord): Promise<void> {
+    if (remote.deleted) {
+      await this.expenseRepo.delete(row.id);
+      return;
+    }
+    if (this.localClock(row) < remote.updatedAt) {
+      const people = await this.usersByUuid([remote.payerUuid, ...remote.participantUuids]);
+      row.name = remote.name;
+      row.amount = remote.amount;
+      row.date = new Date(remote.date);
+      row.kind = remote.kind ?? 'expense';
+      row.payerId = people.get(remote.payerUuid) ?? row.payerId;
+      row.participantIds = remote.participantUuids.map((uuid) => people.get(uuid) ?? -1);
+      row.rev = remote.rev;
+      row.synced_at = remote.updatedAt;
+      row.updated_at = remote.updatedAt;
+      await this.expenseRepo.applyRemote(row);
+      return;
+    }
+    await this.expenseRepo.setBaseRev(row.id, remote.rev);
+  }
+
+  private expensePayload(row: WithId<Expense>, uuids: Map<number, string | undefined>): ExpensePushPayload | undefined {
+    const billUuid = row.uuid ? uuids.get(row.billId) : undefined;
+    const payerUuid = uuids.get(row.payerId);
+    const participantUuids = row.participantIds.map((id) => uuids.get(id));
+    if (!billUuid || !payerUuid || participantUuids.some((uuid) => uuid === undefined)) return undefined;
+
+    return {
+      uuid: row.uuid as string,
+      billUuid,
+      name: row.name,
+      amount: row.amount,
+      date: row.date.toISOString(),
+      payerUuid,
+      participantUuids: participantUuids as string[],
+      kind: row.kind,
+      deleted: row.deleted_at !== undefined,
+    };
+  }
+
+  private contactPayload(row: WithId<User>, ownerUid: string): ContactPushPayload {
+    const email = row.email.trim().toLowerCase();
+    return {
+      uuid: row.uuid as string,
+      ownerUid,
+      emailKey: email || (row.uuid as string),
+      name: row.name,
+      email,
+      photo_url: row.photo_url,
+      deleted: row.deleted_at !== undefined,
+    };
+  }
+
+  private async usersByUuid(uuids: string[]): Promise<Map<string, number>> {
+    const wanted = new Set(uuids.filter(Boolean));
+    const users = await this.userRepo.find((u) => !!u.uuid && wanted.has(u.uuid));
+    return new Map(users.map((u) => [u.uuid as string, u.id]));
+  }
+
   private billFromRecord(record: BillRecord, ownerId: number): Bill {
     const bill = new Bill();
     bill.uuid = record.uuid;
@@ -168,7 +331,7 @@ export class SyncService {
   }
 
   /** Rows predating the v5 backfill (or hand-seeded tests) carry no local clock. */
-  private localClock(row: Bill): number {
+  private localClock(row: { updated_at?: number }): number {
     return row.updated_at ?? 0;
   }
 }

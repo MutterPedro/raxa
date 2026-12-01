@@ -29,13 +29,55 @@ export interface PushAck {
   serverDate: number;
 }
 
-export interface PushConflict {
+export interface PushConflict<T = BillRecord> {
   ok: false;
   /** The remote row that rejected the CAS, as it is right now. */
-  remote: BillRecord;
+  remote: T;
 }
 
-export type PushResult = PushAck | PushConflict;
+export type PushResult<T = BillRecord> = PushAck | PushConflict<T>;
+
+/**
+ * An expense as stored on the server (design §4: `bills/{billUuid}/expenses/{uuid}`).
+ * People travel as uuids, never as the device-local ints.
+ */
+export interface ExpenseRecord {
+  uuid: string;
+  billUuid: string;
+  name: string;
+  amount: number;
+  /** ISO string, mirroring the local props shape. */
+  date: string;
+  payerUuid: string;
+  participantUuids: string[];
+  kind?: 'expense' | 'payment';
+  rev: number;
+  updatedAt: number;
+  deleted: boolean;
+}
+
+/** What a device sends when pushing an expense. */
+export type ExpensePushPayload = Omit<ExpenseRecord, 'rev' | 'updatedAt'>;
+
+/**
+ * A contact as stored on the server (`users/{ownerUid}/contacts/{emailKey}`).
+ * `emailKey` is the normalized email when set — the deterministic identity that
+ * makes two devices converge on one row — and the uuid otherwise (§14).
+ */
+export interface ContactRecord {
+  uuid: string;
+  ownerUid: string;
+  emailKey: string;
+  name: string;
+  email: string;
+  photo_url: string;
+  rev: number;
+  updatedAt: number;
+  deleted: boolean;
+}
+
+/** What a device sends when pushing a contact. */
+export type ContactPushPayload = Omit<ContactRecord, 'rev' | 'updatedAt'>;
 
 /**
  * Remote storage port (Firestore in production, a fake in unit tests). Calls must
@@ -45,8 +87,17 @@ export interface SyncTransport {
   /** Every bill doc of this owner changed after `since`, tombstones included. */
   pullBills(ownerUid: string, since: number): Promise<BillRecord[]>;
   /**
+   * Every expense doc of this owner's bills changed after `since`, tombstones
+   * included. Full reads come with M3 (merge); M2 pushes against them.
+   */
+  pullExpenses(ownerUid: string, since: number): Promise<ExpenseRecord[]>;
+  /** Every contact doc of this owner changed after `since`, tombstones included. */
+  pullContacts(ownerUid: string, since: number): Promise<ContactRecord[]>;
+  /**
    * Compare-and-swap write: commits when no doc exists or its `rev` equals
    * `baseRev`; otherwise rejects with the current remote record.
    */
   pushBill(payload: BillPushPayload, baseRev: number | undefined): Promise<PushResult>;
+  pushExpense(payload: ExpensePushPayload, baseRev: number | undefined): Promise<PushResult<ExpenseRecord>>;
+  pushContact(payload: ContactPushPayload, baseRev: number | undefined): Promise<PushResult<ContactRecord>>;
 }
