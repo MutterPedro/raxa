@@ -223,6 +223,11 @@ spine, since merge is one function behind the port.
     is explicitly "this device now mirrors Y".
   - _Logout_: stops the worker and leaves local rows (today's logged-out browsing
     stays untouched); the wipe only happens when a _different_ account logs in.
+- **Worker dependency shape:** `SyncService` reads through services but writes
+  through the repositories' bookkeeping API (`applyRemote`/`markSynced`/`setBaseRev`)
+  — deliberately _not_ exposed on domain services, since every component talks to
+  services and `save()`-based writes dirty rows (which pull applies and acks must
+  never do).
 
 ## 10. Cache strategy — local-first, refresh in background (decided in review)
 

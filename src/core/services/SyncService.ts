@@ -25,6 +25,13 @@ export interface SyncCycleResult {
  * The single remote ⇄ local bridge (docs/entities-sync.md): pull first so pushes
  * race against the freshest base, then push every dirty row as a CAS. Rows that
  * error mid-cycle stay dirty and simply retry on the next one.
+ *
+ * Note on the mixed dependencies (repository + service, by design): reads go
+ * through services (`UserService`), but sync writes must bypass the domain write
+ * path — `save()` dirties rows — so this worker uses the repositories' bookkeeping
+ * API (`applyRemote`/`markSynced`/`setBaseRev`). That API stays off the domain
+ * services on purpose: components reach services, and `markSynced` in UI code
+ * would silently corrupt sync state.
  */
 @injectable()
 export class SyncService {
