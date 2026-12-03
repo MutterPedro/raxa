@@ -62,9 +62,7 @@ async function arrangeSyncedBill(world: World, name = 'Jantar'): Promise<number>
 
 /** Mark the stored row as a tombstone exactly like a repository save would. */
 function stampTombstone(world: World, billId: number): void {
-  const row = storedBill(world, billId);
-  row.deleted_at = Date.now();
-  row.synced_at = undefined;
+  world.billConn.deleteEntity(storedBill(world, billId));
 }
 
 describe('SyncService', () => {
@@ -83,7 +81,7 @@ describe('SyncService', () => {
     it('should do nothing for a logged row without a firebase account #unit', async () => {
       const world = await arrange();
       const logged = (await world.userService.getLoggedUser())!;
-      world.userConn.items.find((u) => u.id === logged.id)!.firebase_uid = '';
+      world.userConn.patch(logged.id, { firebase_uid: '' });
 
       const result = await world.service.syncNow();
 
@@ -346,7 +344,7 @@ describe('SyncService', () => {
     it('should drop a never-pushed deleted contact without touching the server #unit', async () => {
       const world = await arrange();
       const contactId = await arrangeContact(world);
-      storedUser(world, contactId).deleted_at = Date.now();
+      world.userConn.deleteEntity(storedUser(world, contactId));
 
       const result = await world.service.syncNow();
 
@@ -359,8 +357,7 @@ describe('SyncService', () => {
       const world = await arrange();
       const contactId = await arrangeContact(world);
       await world.service.syncNow();
-      storedUser(world, contactId).deleted_at = Date.now();
-      storedUser(world, contactId).synced_at = undefined;
+      world.userConn.deleteEntity(storedUser(world, contactId));
 
       const result = await world.service.syncNow();
 
@@ -376,9 +373,7 @@ describe('SyncService', () => {
       remoteWrite: { name?: string; deleted?: boolean; updatedAt?: number; photo_url?: string },
     ): Promise<void> {
       await world.service.syncNow(); // contact reaches the server at rev 1
-      storedUser(world, contactId).name = 'Edição local';
-      storedUser(world, contactId).synced_at = undefined;
-      storedUser(world, contactId).updated_at = Date.now();
+      world.userConn.patch(contactId, { name: 'Edição local', synced_at: undefined, updated_at: Date.now() });
       Object.assign(world.transport.contactDocs[0], {
         rev: 2,
         updatedAt: remoteWrite.updatedAt ?? (remoteWrite.deleted ? 12_345 : Date.now() + 60_000),
@@ -599,9 +594,8 @@ describe('SyncService', () => {
         participantIds: [selfId],
         payerId: selfId,
       });
-      const row = storedExpense(world, expense.id);
-      row.deleted_at = Date.now(); // tombstoned before any push reached it
-      row.synced_at = undefined;
+      // tombstoned before any push reached it
+      world.expenseConn.deleteEntity(storedExpense(world, expense.id));
 
       const result = await world.service.syncNow();
 

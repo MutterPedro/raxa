@@ -154,7 +154,7 @@ describe('UserService.ts', function () {
       const { conn, service } = arrange();
       const alive = await service.createUser({ name: 'ana', email: 'ana@email.com' });
       const gone = await service.createUser({ name: 'beto', email: 'beto@email.com' });
-      conn.items.find((u) => u.id === gone.id)!.deleted_at = Date.now();
+      conn.deleteEntity(gone);
 
       const users = await service.getUsers();
 

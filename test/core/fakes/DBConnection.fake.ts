@@ -19,6 +19,29 @@ export class MemoryDBConnection<T extends object> implements DBConnection<T> {
     return conn;
   }
 
+  /**
+   * Test helpers: stage stored-row states the services' own paths cannot produce yet
+   * (a `rev` the sync adapter would assign, tombstones, cleared session fields) so
+   * tests arrange directly instead of poking item objects. They mutate in place, like
+   * the real update paths do.
+   */
+  patch(id: number, changes: Partial<T>): void {
+    Object.assign(
+      this.items.find((item) => item.id === id)!,
+      changes,
+    );
+  }
+
+  /** Test helper: soft-delete a row exactly like a tombstone delete leaves it. */
+  deleteEntity(entity: { id: number }): void {
+    this.patch(entity.id, { deleted_at: Date.now(), synced_at: undefined } as Partial<T>);
+  }
+
+  /** Test helper: mark the row as something the remote server already has. */
+  markRev(entity: { id: number }, rev = 1): void {
+    this.patch(entity.id, { rev } as Partial<T>);
+  }
+
   async update(id: number, data: Partial<T>): Promise<number> {
     const idx = this.indexes.get(id);
     if (idx === undefined) {
