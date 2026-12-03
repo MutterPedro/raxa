@@ -1,8 +1,10 @@
 import { IndexedDBConnection } from './DBConnection.ts';
 import { applyMigrations } from './migrations';
 
-import { dexieFactory, userServiceFactory, billServiceFactory } from '../inversify.config';
+import { dexieFactory, userServiceFactory, billServiceFactory, syncSchedulerFactory } from '../inversify.config';
 import { FirebaseSessionManager, SessionManager } from './SessionManager.ts';
+import { SYNC_ENABLED } from './env.ts';
+import { watchLocalWrites } from './sync/SyncScheduler.ts';
 
 export async function init(): Promise<void> {
   // Test-only helpers, exposed exclusively in dev builds: `test/integration/` (via
@@ -27,6 +29,14 @@ export async function init(): Promise<void> {
   // not flash the logged-out state of a session that is actually alive.
   await userService.createSelf();
   await userService.restoreSession().catch(console.error);
+
+  // Boot trigger (§10): the scheduler only starts after restore so its first
+  // cycle sees the restored session; the cycle itself runs behind the render.
+  if (SYNC_ENABLED) {
+    const scheduler = syncSchedulerFactory();
+    watchLocalWrites(conn, scheduler);
+    scheduler.start();
+  }
 }
 
 async function doesDbExists(dbName: string, version?: number): Promise<boolean> {

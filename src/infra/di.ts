@@ -11,4 +11,5 @@ export const TYPES = {
   SyncTransport: Symbol.for('SyncTransport'),
   SyncMetaStore: Symbol.for('SyncMetaStore'),
   SyncService: Symbol.for('SyncService'),
+  SyncScheduler: Symbol.for('SyncScheduler'),
 };

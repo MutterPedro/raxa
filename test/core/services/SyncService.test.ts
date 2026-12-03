@@ -119,6 +119,20 @@ describe('SyncService', () => {
       // The queued cycle ran against the advanced cursor: nothing left to pull.
       expect(secondResult).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
     });
+
+    it('should keep running cycles after one fails #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      const pullContacts = world.transport.pullContacts.bind(world.transport);
+      world.transport.pullContacts = () => Promise.reject(new Error('network blip'));
+
+      await expect(world.service.syncNow()).rejects.toThrow('network blip');
+
+      world.transport.pullContacts = pullContacts;
+      const result = await world.service.syncNow();
+
+      expect(result.pulled).toBe(1);
+    });
   });
 
   describe('pull', () => {

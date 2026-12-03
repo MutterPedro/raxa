@@ -4,6 +4,7 @@ import { useBillService } from '../state/useBillService';
 import { useToast } from '../common/Toast';
 import { Modal } from '../common/Modal';
 import { useSentinel } from '../common/useSentinel';
+import { useSynced } from '../common/useSynced';
 import Bill from '../../core/entities/Bill';
 import LoadingGauge from '../common/LoadingGuage';
 import NewExpenseForm from './NewExpenseForm';
@@ -49,6 +50,15 @@ export default function BillDetail() {
   const [saved, setSaved] = useState<boolean>(false);
   // Bumped whenever the division must be refetched (expense added or undone).
   const [partsRefreshKey, setPartsRefreshKey] = useState<number>(0);
+  // Bumped by `raxa:synced`: a pull may have replaced the bill, its expenses or
+  // the people in it, so every loaded piece re-reads from Dexie.
+  const [syncRefreshKey, setSyncRefreshKey] = useState<number>(0);
+  useSynced(
+    useCallback(() => {
+      setSyncRefreshKey((key) => key + 1);
+      setPartsRefreshKey((key) => key + 1);
+    }, []),
+  );
 
   useEffect(() => {
     billService
@@ -61,7 +71,7 @@ export default function BillDetail() {
       .getTotal(Number(billId))
       .then((t) => setTotal(t))
       .catch(console.error);
-  }, [billService, billId]);
+  }, [billService, billId, syncRefreshKey]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), EXPENSES_SEARCH_DEBOUNCE_MS);
@@ -86,7 +96,7 @@ export default function BillDetail() {
     return () => {
       cancelled = true;
     };
-  }, [billService, billId, debouncedSearch]);
+  }, [billService, billId, debouncedSearch, syncRefreshKey]);
 
   // A re-filter is in flight and the rows shown still belong to the old term.
   const staleExpenses = expenseFeed.filter !== null && expenseFeed.filter !== debouncedSearch;

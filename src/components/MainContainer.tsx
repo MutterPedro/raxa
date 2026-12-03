@@ -9,6 +9,7 @@ import { useBillService } from './state/useBillService';
 import EmptyState from './common/EmptyState';
 import SavedChip from './common/SavedChip';
 import SyncHint from './login/SyncHint';
+import { useSynced } from './common/useSynced';
 import { parseInputDate } from '../core/utils/localDate';
 import { normalizeForSearch } from '../core/utils/search';
 
@@ -42,6 +43,11 @@ export default function MainContainer() {
   const [saved, setSaved] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  // Bumped by `raxa:synced` so the feed's first-page effect re-runs after a pull
+  // changed rows; a paginated view collapsing to the fresh page 1 is acceptable
+  // (same behavior the user gets from re-filtering).
+  const [syncRefreshKey, setSyncRefreshKey] = useState(0);
+  useSynced(useCallback(() => setSyncRefreshKey((key) => key + 1), []));
 
   // Always-current filter, so a page whose fetch raced a filter change can drop
   // its result instead of merging rows from two different searches.
@@ -76,7 +82,7 @@ export default function MainContainer() {
         cancelled = true;
       };
     },
-    [billService, debouncedSearch],
+    [billService, debouncedSearch, syncRefreshKey],
   );
 
   // Loading is derived, not set in the effect: `cold` means nothing has ever loaded,

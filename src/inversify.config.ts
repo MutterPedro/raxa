@@ -18,6 +18,7 @@ import type { SyncMetaStore } from './core/sync/SyncMetaStore';
 import type { SyncTransport } from './core/sync/SyncTransport';
 import { FirestoreSyncTransport } from './infra/sync/FirestoreSyncTransport';
 import { LocalStorageSyncMetaStore } from './infra/sync/LocalStorageSyncMetaStore';
+import { SyncScheduler } from './infra/sync/SyncScheduler';
 import type { FirebaseApp } from 'firebase/app';
 import { app } from './infra/firebase';
 import { FirebaseSessionManager, SessionManager } from './infra/SessionManager';
@@ -64,6 +65,7 @@ myContainer.bind<SessionManager>(TYPES.SessionManager).to(FirebaseSessionManager
 myContainer.bind<SyncMetaStore>(TYPES.SyncMetaStore).toConstantValue(new LocalStorageSyncMetaStore());
 myContainer.bind<SyncTransport>(TYPES.SyncTransport).to(FirestoreSyncTransport).inSingletonScope();
 myContainer.bind<SyncService>(TYPES.SyncService).to(SyncService).inSingletonScope();
+myContainer.bind<SyncScheduler>(TYPES.SyncScheduler).to(SyncScheduler).inSingletonScope();
 
 myContainer.bind<BillRepository>(TYPES.BillRepository).to(BillRepository).inSingletonScope();
 myContainer.bind<ExpenseRepository>(TYPES.ExpenseRepository).to(ExpenseRepository).inSingletonScope();
@@ -85,4 +87,8 @@ export function dexieFactory() {
 
 export function syncServiceFactory() {
   return myContainer.get<SyncService>(TYPES.SyncService);
+}
+
+export function syncSchedulerFactory(): SyncScheduler {
+  return myContainer.get<SyncScheduler>(TYPES.SyncScheduler);
 }
