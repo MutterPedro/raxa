@@ -80,19 +80,31 @@ export interface ContactRecord {
 export type ContactPushPayload = Omit<ContactRecord, 'rev' | 'updatedAt'>;
 
 /**
+ * A public account profile (`users/{firebaseUid}`, §4): readable by any signed-in
+ * user, and the only thing the server knows about people who are not our contacts.
+ */
+export interface UserProfileRecord {
+  uuid: string;
+  name: string;
+  photoUrl: string;
+}
+
+/**
  * Remote storage port (Firestore in production, a fake in unit tests). Calls must
  * be safe to retry: a cycle that dies halfway re-runs from the last cursor.
  */
 export interface SyncTransport {
   /** Every bill doc of this owner changed after `since`, tombstones included. */
   pullBills(ownerUid: string, since: number): Promise<BillRecord[]>;
-  /**
-   * Every expense doc of this owner's bills changed after `since`, tombstones
-   * included. Full reads come with M3 (merge); M2 pushes against them.
-   */
+  /** Every expense doc of this owner's bills changed after `since`, tombstones included. */
   pullExpenses(ownerUid: string, since: number): Promise<ExpenseRecord[]>;
   /** Every contact doc of this owner changed after `since`, tombstones included. */
   pullContacts(ownerUid: string, since: number): Promise<ContactRecord[]>;
+  /**
+   * Profiles for the account-user uuids a pulled expense references (§3 lazy
+   * fetch). Ids the server does not know simply come back missing.
+   */
+  fetchUserProfiles(uuids: string[]): Promise<UserProfileRecord[]>;
   /**
    * Compare-and-swap write: commits when no doc exists or its `rev` equals
    * `baseRev`; otherwise rejects with the current remote record.

@@ -20,8 +20,10 @@ import Expense from '../entities/Expense';
 import User from '../entities/User';
 import { UserService } from './UserService';
 
-/** Cursor key of the bills pull; expenses and contacts get their own in M2. */
+/** Per-collection pull cursors (§9): each pull advances only its own key. */
+const CONTACTS_CURSOR = 'contacts';
 const BILLS_CURSOR = 'bills';
+const EXPENSES_CURSOR = 'expenses';
 
 export interface SyncCycleResult {
   /** Local rows created or overwritten from remote data. */
@@ -64,7 +66,11 @@ export class SyncService {
     }
     const ownerUid = logged.firebase_uid;
 
+    // Pull order is dependency order too: contacts before the expenses that
+    // reference them, bills before the expenses nested under them (§9).
+    await this.pullContacts(logged, result);
     await this.pullBills(logged, result);
+    await this.pullExpenses(logged, result);
     // Push order is dependency order: people before expenses referencing them,
     // bills before expenses nested under them.
     await this.pushContacts(ownerUid, result);
@@ -111,6 +117,56 @@ export class SyncService {
     if (local.rev !== record.rev) {
       // Local wins but our CAS token drifted; rebase so the push below succeeds.
       await this.billRepo.setBaseRev(local.id, record.rev);
+    }
+  }
+
+  private async pullContacts(logged: WithId<User>, result: SyncCycleResult): Promise<void> {
+    const since = await this.meta.get(CONTACTS_CURSOR);
+    const records = await this.transport.pullContacts(logged.firebase_uid, since);
+
+    let cursor = since;
+    for (const record of records) {
+      cursor = Math.max(cursor, record.updatedAt);
+      await this.applyPulledContact(record, result);
+    }
+    if (cursor > since) {
+      await this.meta.set(CONTACTS_CURSOR, cursor);
+    }
+  }
+
+  /**
+   * Contact identity is the normalized email (§14), so a doc whose uuid we do not
+   * recognize may still be *our* row written from another device: match on email
+   * when there is one, on uuid otherwise. Account rows never collide here — they
+   * replicate as profiles, not as contacts.
+   */
+  private async applyPulledContact(record: ContactRecord, result: SyncCycleResult): Promise<void> {
+    const email = record.email.trim().toLowerCase();
+    const local = (
+      await this.userRepo.find(
+        (u) => !u.firebase_uid && (email ? u.email.trim().toLowerCase() === email : u.uuid === record.uuid),
+      )
+    )[0];
+
+    if (record.deleted) {
+      if (local) {
+        await this.userRepo.delete(local.id); // tombstones only need to live remotely (§8)
+      }
+      return;
+    }
+    if (!local) {
+      await this.userRepo.applyRemote(this.contactFromRecord(record));
+      result.pulled++;
+      return;
+    }
+    if (this.localClock(local) < record.updatedAt) {
+      await this.overwriteContactFromRemote(local, record);
+      result.pulled++;
+      return;
+    }
+    if (local.rev !== record.rev) {
+      // Local wins but our CAS token drifted; rebase so the push below succeeds.
+      await this.userRepo.setBaseRev(local.id, record.rev);
     }
   }
 
@@ -189,16 +245,99 @@ export class SyncService {
       return;
     }
     if (this.localClock(row) < remote.updatedAt) {
-      row.name = remote.name;
-      row.email = remote.email;
-      row.photo_url = remote.photo_url;
-      row.rev = remote.rev;
-      row.synced_at = remote.updatedAt;
-      row.updated_at = remote.updatedAt;
-      await this.userRepo.applyRemote(row);
+      await this.overwriteContactFromRemote(row, remote);
       return;
     }
     await this.userRepo.setBaseRev(row.id, remote.rev);
+  }
+
+  /** Server wins: adopt payload and bookkeeping, which also clears the dirty flag. */
+  private async overwriteContactFromRemote(row: WithId<User>, record: ContactRecord): Promise<void> {
+    row.name = record.name;
+    row.email = record.email;
+    row.photo_url = record.photo_url;
+    row.uuid = record.uuid; // converge on the doc identity that survives remotely
+    row.rev = record.rev;
+    row.synced_at = record.updatedAt;
+    row.updated_at = record.updatedAt;
+    await this.userRepo.applyRemote(row);
+  }
+
+  private async pullExpenses(logged: WithId<User>, result: SyncCycleResult): Promise<void> {
+    const since = await this.meta.get(EXPENSES_CURSOR);
+    const records = await this.transport.pullExpenses(logged.firebase_uid, since);
+    const people = await this.peopleFor(records.flatMap((record) => [record.payerUuid, ...record.participantUuids]));
+    const bills = await this.billRepo.find(() => true);
+    const billIds = new Map(bills.filter((bill) => !!bill.uuid).map((bill) => [bill.uuid as string, bill.id]));
+
+    let cursor = since;
+    for (const record of records) {
+      cursor = Math.max(cursor, record.updatedAt);
+      await this.applyPulledExpense(record, people, billIds, result);
+    }
+    if (cursor > since) {
+      await this.meta.set(EXPENSES_CURSOR, cursor);
+    }
+  }
+
+  private async applyPulledExpense(
+    record: ExpenseRecord,
+    people: Map<string, number>,
+    billIds: Map<string, number>,
+    result: SyncCycleResult,
+  ): Promise<void> {
+    const local = (await this.expenseRepo.find((e) => e.uuid === record.uuid))[0];
+
+    if (record.deleted) {
+      if (local) {
+        await this.expenseRepo.delete(local.id); // tombstones only need to live remotely (§8)
+      }
+      return;
+    }
+    const billId = billIds.get(record.billUuid);
+    if (billId === undefined) {
+      // The parent bill is not here (and was pulled first, so it is not coming):
+      // nowhere to hang the row, leave it absent.
+      return;
+    }
+    if (!local) {
+      await this.expenseRepo.applyRemote(this.expenseFromRecord(record, billId, people));
+      result.pulled++;
+      return;
+    }
+    if (this.localClock(local) < record.updatedAt) {
+      await this.overwriteExpenseFromRemote(local, record, people);
+      result.pulled++;
+      return;
+    }
+    if (local.rev !== record.rev) {
+      // Local wins but our CAS token drifted; rebase so the push below succeeds.
+      await this.expenseRepo.setBaseRev(local.id, record.rev);
+    }
+  }
+
+  /**
+   * uuid → local id for the people an expense references, lazily fetching the
+   * public profiles of account users we have never seen (§3).
+   */
+  private async peopleFor(uuids: string[]): Promise<Map<string, number>> {
+    const known = await this.usersByUuid(uuids);
+    const missing = uuids.filter((uuid) => !known.has(uuid));
+    if (!missing.length) {
+      return known;
+    }
+
+    for (const profile of await this.transport.fetchUserProfiles(missing)) {
+      const user = new User();
+      user.uuid = profile.uuid;
+      user.firebase_uid = profile.uuid; // the profile doc id *is* the firebase uid (§4)
+      user.name = profile.name;
+      user.photo_url = profile.photoUrl;
+      const created = await this.userRepo.applyRemote(user);
+      known.set(profile.uuid, created.id);
+    }
+
+    return known;
   }
 
   /**
@@ -209,9 +348,12 @@ export class SyncService {
   private async pushExpenses(result: SyncCycleResult): Promise<void> {
     const dirty = await this.expenseRepo.find((e) => e.synced_at === undefined);
     const [bills, users] = await Promise.all([this.billRepo.find(() => true), this.userRepo.find(() => true)]);
-    const uuids = new Map<number, string | undefined>(
-      [...bills, ...users].map((row) => [row.id, row.uuid] as [number, string | undefined]),
-    );
+    const uuids = new Map<number, string | undefined>([
+      ...bills.map((row) => [row.id, row.uuid] as [number, string | undefined]),
+      // Account rows travel as their firebase uid — the profile doc id (§4);
+      // contacts travel as their uuid.
+      ...users.map((row) => [row.id, row.firebase_uid || row.uuid] as [number, string | undefined]),
+    ]);
 
     for (const row of dirty) {
       const deleted = row.deleted_at !== undefined;
@@ -244,20 +386,30 @@ export class SyncService {
       return;
     }
     if (this.localClock(row) < remote.updatedAt) {
-      const people = await this.usersByUuid([remote.payerUuid, ...remote.participantUuids]);
-      row.name = remote.name;
-      row.amount = remote.amount;
-      row.date = new Date(remote.date);
-      row.kind = remote.kind ?? 'expense';
-      row.payerId = people.get(remote.payerUuid) ?? row.payerId;
-      row.participantIds = remote.participantUuids.map((uuid) => people.get(uuid) ?? -1);
-      row.rev = remote.rev;
-      row.synced_at = remote.updatedAt;
-      row.updated_at = remote.updatedAt;
-      await this.expenseRepo.applyRemote(row);
+      const people = await this.peopleFor([remote.payerUuid, ...remote.participantUuids]);
+      await this.overwriteExpenseFromRemote(row, remote, people);
       return;
     }
     await this.expenseRepo.setBaseRev(row.id, remote.rev);
+  }
+
+  /** Server wins: adopt payload and bookkeeping, remapping people to local ints. */
+  private async overwriteExpenseFromRemote(
+    row: WithId<Expense>,
+    record: ExpenseRecord,
+    people: Map<string, number>,
+  ): Promise<void> {
+    row.name = record.name;
+    row.amount = record.amount;
+    row.date = new Date(record.date);
+    row.kind = record.kind ?? 'expense';
+    // A person whose profile the server no longer has keeps the documented -1.
+    row.payerId = people.get(record.payerUuid) ?? row.payerId;
+    row.participantIds = record.participantUuids.map((uuid) => people.get(uuid) ?? -1);
+    row.rev = record.rev;
+    row.synced_at = record.updatedAt;
+    row.updated_at = record.updatedAt;
+    await this.expenseRepo.applyRemote(row);
   }
 
   private expensePayload(row: WithId<Expense>, uuids: Map<number, string | undefined>): ExpensePushPayload | undefined {
@@ -292,10 +444,55 @@ export class SyncService {
     };
   }
 
+  /**
+   * uuid → local id for people rows. Account rows answer to their firebase uid
+   * too — remotely, that uid *is* the identity (§4); contacts answer to their uuid.
+   */
   private async usersByUuid(uuids: string[]): Promise<Map<string, number>> {
     const wanted = new Set(uuids.filter(Boolean));
-    const users = await this.userRepo.find((u) => !!u.uuid && wanted.has(u.uuid));
-    return new Map(users.map((u) => [u.uuid as string, u.id]));
+    const users = await this.userRepo.find(
+      (u) => wanted.has(u.uuid ?? '') || (!!u.firebase_uid && wanted.has(u.firebase_uid)),
+    );
+    const ids = new Map<string, number>();
+    for (const user of users) {
+      if (user.uuid) {
+        ids.set(user.uuid, user.id);
+      }
+      if (user.firebase_uid) {
+        ids.set(user.firebase_uid, user.id);
+      }
+    }
+
+    return ids;
+  }
+
+  private contactFromRecord(record: ContactRecord): User {
+    const contact = new User();
+    contact.uuid = record.uuid;
+    contact.name = record.name;
+    contact.email = record.email;
+    contact.photo_url = record.photo_url;
+    contact.rev = record.rev;
+    contact.synced_at = record.updatedAt;
+    contact.updated_at = record.updatedAt;
+    return contact;
+  }
+
+  private expenseFromRecord(record: ExpenseRecord, billId: number, people: Map<string, number>): Expense {
+    const expense = new Expense();
+    expense.uuid = record.uuid;
+    expense.billId = billId;
+    expense.name = record.name;
+    expense.amount = record.amount;
+    expense.date = new Date(record.date);
+    // A person whose profile the server no longer has gets the documented -1.
+    expense.payerId = people.get(record.payerUuid) ?? -1;
+    expense.participantIds = record.participantUuids.map((uuid) => people.get(uuid) ?? -1);
+    expense.kind = record.kind ?? 'expense';
+    expense.rev = record.rev;
+    expense.synced_at = record.updatedAt;
+    expense.updated_at = record.updatedAt;
+    return expense;
   }
 
   private billFromRecord(record: BillRecord, ownerId: number): Bill {

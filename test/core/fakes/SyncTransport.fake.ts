@@ -7,20 +7,23 @@ import {
   ExpenseRecord,
   PushResult,
   SyncTransport,
+  UserProfileRecord,
 } from '../../../src/core/sync/SyncTransport';
 
 /**
- * In-memory "server" for sync tests: bill, expense and contact docs plus a
- * deterministic clock. Tests mutate the `*Docs` arrays directly to simulate
- * another device having written.
+ * In-memory "server" for sync tests: bill, expense and contact docs, account
+ * profiles, and a deterministic clock. Tests mutate the `*Docs` arrays directly
+ * to simulate another device having written.
  */
 export class SyncTransportFake implements SyncTransport {
   public readonly docs: BillRecord[] = [];
   public readonly expenseDocs: ExpenseRecord[] = [];
   public readonly contactDocs: ContactRecord[] = [];
-  /** How many pull/push calls the service made (assert "no-ops" with these). */
+  public readonly profiles: UserProfileRecord[] = [];
+  /** How many pull/push/profile calls the service made (assert "no-ops" with these). */
   public pulls = 0;
   public pushes = 0;
+  public profileFetches = 0;
   /** Every server write takes the next value, so acks never tie by accident. */
   public serverClock = 1_000_000;
 
@@ -78,6 +81,21 @@ export class SyncTransportFake implements SyncTransport {
     return record;
   }
 
+  /** Places an account profile the lazy people fetch can resolve (a shared friend). */
+  seedProfile(uuid: string, name = 'Seeded profile'): UserProfileRecord {
+    const profile: UserProfileRecord = { uuid, name, photoUrl: '' };
+    this.profiles.push(profile);
+
+    return profile;
+  }
+
+  /** Simulates device B writing an existing doc: new `rev`, fresh server clock. */
+  remoteWrite<T extends { rev: number; updatedAt: number }>(doc: T, changes: Partial<T> = {}): T {
+    Object.assign(doc, changes, { rev: doc.rev + 1, updatedAt: ++this.serverClock });
+
+    return doc;
+  }
+
   pullBills(ownerUid: string, since: number): Promise<BillRecord[]> {
     this.pulls++;
 
@@ -103,6 +121,13 @@ export class SyncTransportFake implements SyncTransport {
     return Promise.resolve(
       this.contactDocs.filter((doc) => doc.ownerUid === ownerUid && doc.updatedAt > since).map((doc) => ({ ...doc })),
     );
+  }
+
+  fetchUserProfiles(uuids: string[]): Promise<UserProfileRecord[]> {
+    this.profileFetches++;
+    const wanted = new Set(uuids);
+
+    return Promise.resolve(this.profiles.filter((profile) => wanted.has(profile.uuid)).map((p) => ({ ...p })));
   }
 
   pushBill(payload: BillPushPayload, baseRev: number | undefined): Promise<PushResult> {

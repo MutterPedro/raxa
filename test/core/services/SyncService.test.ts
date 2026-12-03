@@ -379,6 +379,9 @@ describe('SyncService', () => {
         updatedAt: remoteWrite.updatedAt ?? (remoteWrite.deleted ? 12_345 : Date.now() + 60_000),
         ...remoteWrite,
       });
+      // Hide the remote write behind the contacts cursor: this must reach the push
+      // as a CAS rejection instead of being pre-resolved by the pull (§9).
+      await world.meta.set('contacts', world.transport.contactDocs[0].updatedAt + 1);
     }
 
     it('should accept a remote contact delete over a dirty local row #unit', async () => {
@@ -424,6 +427,273 @@ describe('SyncService', () => {
     });
   });
 
+  describe('contacts pull', () => {
+    /** A contact of ours, synced to the server (rev 1, server-clock rows). */
+    async function arrangeSyncedContact(world: World): Promise<number> {
+      const contact = await world.userService.createUser({ name: 'Ana', email: 'ana@x.com' });
+      await world.service.syncNow();
+
+      return contact.id;
+    }
+
+    it('should create contact rows for docs arriving from the server #unit', async () => {
+      const world = await arrange();
+      world.transport.seedContact({
+        uuid: 'c-1',
+        ownerUid: world.uid,
+        name: 'Ana',
+        email: 'ana@x.com',
+        emailKey: 'ana@x.com',
+      });
+
+      const result = await world.service.syncNow();
+
+      expect(result.pulled).toBe(1);
+      const row = world.userConn.items.find((u) => u.uuid === 'c-1')!;
+      expect(row).toMatchObject({ name: 'Ana', email: 'ana@x.com', rev: 1 });
+      expect(row.synced_at).toBeDefined();
+      expect(await world.meta.get('contacts')).toBeGreaterThan(0);
+    });
+
+    it('should converge on the remote row when the same email arrived from another device #unit', async () => {
+      const world = await arrange();
+      await arrangeSyncedContact(world);
+      // The surviving doc carries a different uuid than our row: email is identity (§14).
+      world.transport.remoteWrite(world.transport.contactDocs[0], { uuid: 'doc-original', name: 'Do celular' });
+
+      await world.service.syncNow();
+
+      const contacts = world.userConn.items.filter((u) => !u.firebase_uid);
+      expect(contacts).toHaveLength(1);
+      expect(contacts[0]).toMatchObject({ name: 'Do celular', uuid: 'doc-original' });
+    });
+
+    it('should hard-delete the local row of a pulled contact tombstone #unit', async () => {
+      const world = await arrange();
+      const contactId = await arrangeSyncedContact(world);
+      world.transport.remoteWrite(world.transport.contactDocs[0], { deleted: true });
+
+      await world.service.syncNow();
+
+      expect(world.userConn.items.find((u) => u.id === contactId)).toBeUndefined();
+    });
+
+    it('should pass a contact tombstone for a row this device never had quietly #unit', async () => {
+      const world = await arrange();
+      world.transport.seedContact({ uuid: 'gone-1', ownerUid: world.uid, deleted: true });
+
+      const result = await world.service.syncNow();
+
+      expect(result.pulled).toBe(0);
+      expect(world.userConn.items.filter((u) => u.uuid === 'gone-1')).toHaveLength(0);
+    });
+
+    it('should keep a newer local edit and let it win the same-cycle push, pre-rebased by the pull #unit', async () => {
+      const world = await arrange();
+      const contactId = await arrangeSyncedContact(world);
+      world.userConn.patch(contactId, { name: 'Edição local', synced_at: undefined, updated_at: Date.now() });
+      world.transport.remoteWrite(world.transport.contactDocs[0], { name: 'Do celular' });
+
+      const result = await world.service.syncNow();
+
+      // Pull-first (§9): no CAS rejection, the rebased push succeeds immediately.
+      expect(result.conflicts).toBe(0);
+      expect(world.userConn.items.find((u) => u.id === contactId)).toMatchObject({
+        name: 'Edição local',
+        rev: 3,
+        synced_at: expect.any(Number),
+      });
+      expect(world.transport.contactDocs[0].name).toBe('Edição local');
+    });
+  });
+
+  describe('expenses pull', () => {
+    const storedExpense = (world: World, id: number) => world.expenseConn.items.find((e) => e.id === id)!;
+
+    it('should materialize bills, contacts and expenses with people mapped to local ints #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      world.transport.seedContact({
+        uuid: 'c-1',
+        ownerUid: world.uid,
+        name: 'Ana',
+        email: 'ana@x.com',
+        emailKey: 'ana@x.com',
+      });
+      world.transport.seedExpense({ uuid: 'e-1', billUuid: 'b-1', payerUuid: 'c-1', participantUuids: ['c-1'] });
+
+      const result = await world.service.syncNow();
+
+      expect(result).toStrictEqual({ pulled: 3, pushed: 0, conflicts: 0 });
+      const bill = world.billConn.items[0];
+      const contact = world.userConn.items.find((u) => u.uuid === 'c-1')!;
+      expect(world.expenseConn.items[0]).toMatchObject({
+        uuid: 'e-1',
+        billId: bill.id,
+        payerId: contact.id,
+        participantIds: [contact.id],
+      });
+    });
+
+    it('should lazily fetch the profile of an unknown account user before materializing #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      world.transport.seedProfile('friend-uid', 'Ana Conta');
+      world.transport.seedExpense({
+        uuid: 'e-1',
+        billUuid: 'b-1',
+        payerUuid: 'friend-uid',
+        participantUuids: ['friend-uid'],
+      });
+
+      await world.service.syncNow();
+
+      const friend = world.userConn.items.find((u) => u.firebase_uid === 'friend-uid')!;
+      expect(friend.name).toBe('Ana Conta');
+      expect(world.expenseConn.items[0].payerId).toBe(friend.id);
+      expect(world.transport.profileFetches).toBe(1);
+    });
+
+    it('should hard-delete the local row of a pulled expense tombstone #unit', async () => {
+      const world = await arrange();
+      const billId = await arrangeSyncedBill(world);
+      const selfId = (await world.userService.getLoggedUser())!.id;
+      const expense = await world.billService.addExpense(billId, {
+        name: 'Pizza',
+        amount: 50,
+        date: '2026-01-01T00:00:00.000Z',
+        participantIds: [selfId],
+        payerId: selfId,
+      });
+      await world.service.syncNow();
+
+      world.transport.remoteWrite(world.transport.expenseDocs[0], { deleted: true });
+      await world.service.syncNow();
+
+      expect(world.expenseConn.items.find((e) => e.id === expense.id)).toBeUndefined();
+      expect(world.transport.expenseDocs[0].deleted).toBe(true);
+    });
+
+    it('should materialize people that even the profile fetch cannot resolve as -1 #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      world.transport.seedExpense({ uuid: 'e-1', billUuid: 'b-1', payerUuid: 'ghost', participantUuids: ['ghost'] });
+
+      await world.service.syncNow();
+
+      expect(world.expenseConn.items[0]).toMatchObject({ payerId: -1, participantIds: [-1] });
+    });
+
+    it('should resolve account references through the firebase uid when a legacy row has no uuid #unit', async () => {
+      const world = await arrange();
+      const selfId = (await world.userService.getLoggedUser())!.id;
+      world.userConn.patch(selfId, { uuid: undefined }); // pre-v5 shape: identity only via uid
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      world.transport.seedExpense({
+        uuid: 'e-1',
+        billUuid: 'b-1',
+        payerUuid: world.uid,
+        participantUuids: [world.uid],
+      });
+
+      await world.service.syncNow();
+
+      expect(world.expenseConn.items[0]).toMatchObject({ payerId: selfId, participantIds: [selfId] });
+    });
+
+    it('should pass an expense tombstone for a row this device never had quietly #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      world.transport.seedExpense({ uuid: 'gone-1', billUuid: 'b-1', deleted: true });
+
+      await world.service.syncNow();
+
+      expect(world.expenseConn.items).toHaveLength(0);
+    });
+
+    it('should overwrite a synced expense with the newer remote one, remapping people without a CAS race #unit', async () => {
+      const world = await arrange();
+      const billId = await arrangeSyncedBill(world);
+      const contact = await world.userService.createUser({ name: 'Ana', email: 'ana@x.com' });
+      const selfId = (await world.userService.getLoggedUser())!.id;
+      const expense = await world.billService.addExpense(billId, {
+        name: 'Local',
+        amount: 100,
+        date: '2026-01-01T00:00:00.000Z',
+        participantIds: [selfId],
+        payerId: selfId,
+      });
+      await world.service.syncNow();
+
+      const contactUuid = world.userConn.items.find((u) => u.id === contact.id)!.uuid;
+      world.transport.remoteWrite(world.transport.expenseDocs[0], {
+        payerUuid: contactUuid,
+        participantUuids: [contactUuid],
+        amount: 777,
+        kind: 'payment',
+      });
+      await world.service.syncNow();
+
+      expect(storedExpense(world, expense.id)).toMatchObject({
+        name: 'Local',
+        amount: 777,
+        kind: 'payment',
+        payerId: contact.id,
+        participantIds: [contact.id],
+      });
+    });
+    it('should leave a pulled expense absent when its parent bill is gone remotely #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid, deleted: true });
+      world.transport.seedExpense({ uuid: 'e-1', billUuid: 'b-1', payerUuid: 'c-1', participantUuids: ['c-1'] });
+
+      await world.service.syncNow();
+
+      // The bill pull leaves no local row (tombstone), so the expense has nowhere to go.
+      expect(world.expenseConn.items).toHaveLength(0);
+    });
+
+    it('should keep a newer local expense and rebase its token during the pull #unit', async () => {
+      const world = await arrange();
+      const billId = await arrangeSyncedBill(world);
+      const selfId = (await world.userService.getLoggedUser())!.id;
+      const expense = await world.billService.addExpense(billId, {
+        name: 'Local',
+        amount: 100,
+        date: '2026-01-01T00:00:00.000Z',
+        participantIds: [selfId],
+        payerId: selfId,
+      });
+      await world.service.syncNow();
+      world.expenseConn.patch(expense.id, { synced_at: undefined, updated_at: Date.now() });
+      // Another device already wrote this doc (rev 2) — but its server clock (~1e6)
+      // is older than any local edit, so we win and merely rebase the token.
+      world.transport.remoteWrite(world.transport.expenseDocs[0], { name: 'Escrita antiga' });
+
+      const result = await world.service.syncNow();
+
+      expect(result.conflicts).toBe(0);
+      expect(storedExpense(world, expense.id)).toMatchObject({ name: 'Local', synced_at: expect.any(Number) });
+    });
+  });
+
+  describe('cursors', () => {
+    it('should advance each collection cursor only when that pull saw writes #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+
+      await world.service.syncNow();
+
+      expect(await world.meta.get('bills')).toBeGreaterThan(0);
+      expect(await world.meta.get('contacts')).toBe(0);
+      expect(await world.meta.get('expenses')).toBe(0);
+
+      await world.service.syncNow();
+
+      expect(world.billConn.items).toHaveLength(1); // cursor held: nothing re-applied
+    });
+  });
+
   describe('expenses push', () => {
     const storedExpense = (world: World, id: number) => world.expenseConn.items.find((e) => e.id === id)!;
 
@@ -436,7 +706,7 @@ describe('SyncService', () => {
       return { billId, contactId, selfId };
     }
 
-    it('should push an expense translating every person into its uuid #unit', async () => {
+    it('should push an expense translating people — contacts by uuid, accounts by uid #unit', async () => {
       const world = await arrange();
       const { billId, contactId, selfId } = await arrangePeople(world);
       const expense = await world.billService.addExpense(billId, {
@@ -457,8 +727,8 @@ describe('SyncService', () => {
         name: 'Pizza',
         amount: 5000,
         date: '2026-01-01T00:00:00.000Z',
-        payerUuid: uuids.get(selfId),
-        participantUuids: [uuids.get(contactId), uuids.get(selfId)],
+        payerUuid: world.uid,
+        participantUuids: [uuids.get(contactId), world.uid],
         deleted: false,
         rev: 1,
       });
@@ -532,6 +802,7 @@ describe('SyncService', () => {
         payerId: contactId,
       });
       const contactUuid = world.userConn.items.find((u) => u.id === contactId)!.uuid;
+      const newer = Date.now() + 60_000;
       world.transport.seedExpense({
         uuid: expense.uuid!,
         billUuid: world.transport.docs[0].uuid,
@@ -540,8 +811,9 @@ describe('SyncService', () => {
         participantUuids: [contactUuid],
         kind: 'payment',
         rev: 5,
-        updatedAt: Date.now() + 60_000,
+        updatedAt: newer,
       });
+      await world.meta.set('expenses', newer + 1);
 
       const result = await world.service.syncNow();
 
@@ -604,7 +876,8 @@ describe('SyncService', () => {
       expect(world.expenseConn.items.find((e) => e.id === expense.id)).toBeUndefined();
     });
 
-    // CAS rejection without a pull-side rebase: the stored doc is bumped past the row.
+    // CAS rejection without a pull-side rebase: the stored doc is bumped past the
+    // row and hidden behind the expenses cursor.
     async function arrangeExpenseConflict(
       world: World,
       expenseUuid: string,
@@ -616,6 +889,7 @@ describe('SyncService', () => {
         rev: 5,
         ...remoteWrite,
       });
+      await world.meta.set('expenses', remoteWrite.updatedAt + 1);
     }
 
     it('should accept a remote expense delete over a dirty local row #unit', async () => {
