@@ -57,7 +57,23 @@ export class SyncService {
     @inject(TYPES.SyncMetaStore) private readonly meta: SyncMetaStore,
   ) {}
 
-  async syncNow(): Promise<SyncCycleResult> {
+  /**
+   * Triggers land from many places (ticker, writes, visibility); cycles
+   * serialize (§12 mutex) so two never interleave reads and bookkeeping writes.
+   * A caller that arrives mid-cycle waits and then runs its own pass, which is
+   * also what makes a post-write trigger during a cycle push the new row.
+   */
+  private cycleTail: Promise<unknown> = Promise.resolve();
+
+  syncNow(): Promise<SyncCycleResult> {
+    const cycle = this.cycleTail.then(() => this.runCycle());
+    // A failed cycle must not wedge the chain behind it.
+    this.cycleTail = cycle.catch(() => undefined);
+
+    return cycle;
+  }
+
+  private async runCycle(): Promise<SyncCycleResult> {
     const result: SyncCycleResult = { pulled: 0, pushed: 0, conflicts: 0 };
     const logged = await this.userService.getLoggedUser();
     if (!logged || !logged.firebase_uid) {

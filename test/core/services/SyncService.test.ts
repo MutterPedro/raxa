@@ -90,6 +90,37 @@ describe('SyncService', () => {
     });
   });
 
+  describe('cycle mutex', () => {
+    it('should serialize overlapping cycles instead of interleaving them #unit', async () => {
+      const world = await arrange();
+      world.transport.seedBill({ uuid: 'b-1', ownerUid: world.uid });
+      // Hold every cycle inside its bills pull and watch the concurrency there:
+      // a second syncNow must queue behind the first, not run through in parallel.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const inner = world.transport.pullBills.bind(world.transport);
+      let active = 0;
+      let maxActive = 0;
+      world.transport.pullBills = async (uid, since) => {
+        maxActive = Math.max(maxActive, ++active);
+        await gate;
+        const records = await inner(uid, since);
+        active--;
+        return records;
+      };
+
+      const first = world.service.syncNow();
+      const second = world.service.syncNow();
+      release();
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+
+      expect(maxActive).toBe(1);
+      expect(firstResult.pulled).toBe(1);
+      // The queued cycle ran against the advanced cursor: nothing left to pull.
+      expect(secondResult).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+    });
+  });
+
   describe('pull', () => {
     it('should create local rows for bills arriving from the server #unit', async () => {
       const world = await arrange();
