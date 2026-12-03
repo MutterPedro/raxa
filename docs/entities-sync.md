@@ -97,6 +97,10 @@ bills/{uuid}
 
 bills/{uuid}/expenses/{uuid}
   { name, kind, amount, date,
+    ownerUid,                                → denormalized from the parent bill:
+                                               the since-cursor pull queries the
+                                               collection group, so it cannot ask
+                                               the parent who owns the row
     payerUuid, participantUuids: [...],      → people by uuid (§3)
     rev, deleted, updatedAt }
 ```
@@ -209,8 +213,9 @@ spine, since merge is one function behind the port.
 ```
 
 - Pull before push so we merge against the freshest base and lose fewer CAS retries.
-- Cursors (last successful pull per collection) persist in a tiny `sync_meta`
-  Dexie table (or localStorage; pick in implementation).
+- Cursors (last successful pull per collection) persist in localStorage — a Dexie
+  table would need a schema bump, and a lost cursor only costs one idempotent
+  re-pull from 0 (implementation: `LocalStorageSyncMetaStore`).
 - Failure is per-row: a row that errors keeps `synced_at` unset and retries next
   cycle; ≥3 consecutive failures for the same row surface one toast (non-blocking).
 - **Login policies** (decided in review):

@@ -13,6 +13,11 @@ import Bill from './core/entities/Bill';
 import Expense from './core/entities/Expense';
 import { UserRepository } from './core/repositories/UserRepository';
 import { UserService } from './core/services/UserService';
+import { SyncService } from './core/services/SyncService';
+import type { SyncMetaStore } from './core/sync/SyncMetaStore';
+import type { SyncTransport } from './core/sync/SyncTransport';
+import { FirestoreSyncTransport } from './infra/sync/FirestoreSyncTransport';
+import { LocalStorageSyncMetaStore } from './infra/sync/LocalStorageSyncMetaStore';
 import type { FirebaseApp } from 'firebase/app';
 import { app } from './infra/firebase';
 import { FirebaseSessionManager, SessionManager } from './infra/SessionManager';
@@ -54,6 +59,12 @@ myContainer
 
 myContainer.bind<SessionManager>(TYPES.SessionManager).to(FirebaseSessionManager).inSingletonScope();
 
+// Sync stack. Nothing resolves these until the scheduler starts, and init only
+// starts it when SYNC_ENABLED (design §13 M4 not yet flipped for browser suites).
+myContainer.bind<SyncMetaStore>(TYPES.SyncMetaStore).toConstantValue(new LocalStorageSyncMetaStore());
+myContainer.bind<SyncTransport>(TYPES.SyncTransport).to(FirestoreSyncTransport).inSingletonScope();
+myContainer.bind<SyncService>(TYPES.SyncService).to(SyncService).inSingletonScope();
+
 myContainer.bind<BillRepository>(TYPES.BillRepository).to(BillRepository).inSingletonScope();
 myContainer.bind<ExpenseRepository>(TYPES.ExpenseRepository).to(ExpenseRepository).inSingletonScope();
 myContainer.bind<UserRepository>(TYPES.UserRepository).to(UserRepository).inSingletonScope();
@@ -70,4 +81,8 @@ export function userServiceFactory() {
 
 export function dexieFactory() {
   return myContainer.get<Dexie>(TYPES.Dexie);
+}
+
+export function syncServiceFactory() {
+  return myContainer.get<SyncService>(TYPES.SyncService);
 }

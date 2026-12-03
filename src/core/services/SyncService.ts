@@ -91,7 +91,7 @@ export class SyncService {
     // bills before expenses nested under them.
     await this.pushContacts(ownerUid, result);
     await this.pushBills(ownerUid, result);
-    await this.pushExpenses(result);
+    await this.pushExpenses(ownerUid, result);
     return result;
   }
 
@@ -361,7 +361,7 @@ export class SyncService {
    * time. A row whose bill or people have no uuid yet (pre-v5 leftovers under
    * test, or hand-seeded fixtures) stays dirty instead of pushing a bad doc.
    */
-  private async pushExpenses(result: SyncCycleResult): Promise<void> {
+  private async pushExpenses(ownerUid: string, result: SyncCycleResult): Promise<void> {
     const dirty = await this.expenseRepo.find((e) => e.synced_at === undefined);
     const [bills, users] = await Promise.all([this.billRepo.find(() => true), this.userRepo.find(() => true)]);
     const uuids = new Map<number, string | undefined>([
@@ -378,7 +378,7 @@ export class SyncService {
         continue;
       }
 
-      const payload = this.expensePayload(row, uuids);
+      const payload = this.expensePayload(row, uuids, ownerUid);
       if (!payload) continue; // references unresolved: retry in a later cycle
 
       const outcome = await this.transport.pushExpense(payload, row.rev);
@@ -428,7 +428,11 @@ export class SyncService {
     await this.expenseRepo.applyRemote(row);
   }
 
-  private expensePayload(row: WithId<Expense>, uuids: Map<number, string | undefined>): ExpensePushPayload | undefined {
+  private expensePayload(
+    row: WithId<Expense>,
+    uuids: Map<number, string | undefined>,
+    ownerUid: string,
+  ): ExpensePushPayload | undefined {
     const billUuid = row.uuid ? uuids.get(row.billId) : undefined;
     const payerUuid = uuids.get(row.payerId);
     const participantUuids = row.participantIds.map((id) => uuids.get(id));
@@ -437,6 +441,7 @@ export class SyncService {
     return {
       uuid: row.uuid as string,
       billUuid,
+      ownerUid,
       name: row.name,
       amount: row.amount,
       date: row.date.toISOString(),

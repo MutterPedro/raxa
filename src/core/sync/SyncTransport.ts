@@ -44,6 +44,11 @@ export type PushResult<T = BillRecord> = PushAck | PushConflict<T>;
 export interface ExpenseRecord {
   uuid: string;
   billUuid: string;
+  /**
+   * Denormalized from the parent bill: Firestore cannot filter a subcollection
+   * across parents by owner, so the since-cursor pull (§9) reads it from here.
+   */
+  ownerUid: string;
   name: string;
   amount: number;
   /** ISO string, mirroring the local props shape. */

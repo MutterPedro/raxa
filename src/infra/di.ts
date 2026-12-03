@@ -10,4 +10,5 @@ export const TYPES = {
   SessionManager: Symbol.for('SessionManager'),
   SyncTransport: Symbol.for('SyncTransport'),
   SyncMetaStore: Symbol.for('SyncMetaStore'),
+  SyncService: Symbol.for('SyncService'),
 };

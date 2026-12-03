@@ -51,6 +51,7 @@ export class SyncTransportFake implements SyncTransport {
     const record: ExpenseRecord = {
       name: 'Seeded expense',
       amount: 100,
+      ownerUid: 'seed-owner', // the fake resolves ownership through the parent bill
       date: '2026-01-01T00:00:00.000Z',
       payerUuid: 'uuid-payer',
       participantUuids: ['uuid-payer'],
