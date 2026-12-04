@@ -54,7 +54,7 @@ export class BillService {
 
     // The expenses go with the bill first: orphans would skew the totals and
     // divisions of any bill that later reuses the id (deletes cascade per row —
-    // never-synced ones go away for good, synced ones tombstone, §8).
+    // never-synced ones go away for good, synced ones tombstone).
     const expenses = await this.getExpenses(billId);
     await Promise.all(expenses.map((expense) => this.removeExpense(expense)));
     await this.removeBill(bill);

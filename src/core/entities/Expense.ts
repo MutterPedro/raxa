@@ -24,7 +24,7 @@ export interface ExpenseProps {
 @table('expense')
 export default class Expense {
   // Versions 1-4 are history; v5 adds the sync columns plus the expense/payment kind
-  // (settled in docs/entities-sync.md §5). Dexie *replaces* (never merges) the schema
+  // (settled in docs/entities-sync.md). Dexie *replaces* (never merges) the schema
   // of a table listed in a new version, so every field is re-declared under v5.
   @auto_increment_field(1, 'id')
   @auto_increment_field(4, 'id')

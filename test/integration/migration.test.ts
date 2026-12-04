@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 // Real IndexedDB upgrade: seed a raw v4 "raxa" database before the app bundle
 // ever opens it, then load the app and assert Dexie v5 upgraded and backfilled
-// the legacy rows (docs/entities-sync.md §5).
+// the legacy rows (docs/entities-sync.md).
 const APP = 'http://127.0.0.1:5173/';
 
 test.describe('Schema migration', function () {

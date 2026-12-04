@@ -30,7 +30,7 @@ export async function init(): Promise<void> {
   await userService.createSelf();
   await userService.restoreSession().catch(console.error);
 
-  // Boot trigger (§10): the scheduler only starts after restore so its first
+  // Boot trigger: the scheduler only starts after restore so its first
   // cycle sees the restored session; the cycle itself runs behind the render.
   if (SYNC_ENABLED) {
     const scheduler = syncSchedulerFactory();

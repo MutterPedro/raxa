@@ -44,7 +44,7 @@ function firestore(): Firestore {
 const toMs = (value: unknown): number => (value instanceof Timestamp ? value.toMillis() : Number(value ?? 0));
 
 /**
- * Firestore adapter for the sync worker (design §4). `updatedAt` is
+ * Firestore adapter for the sync worker. `updatedAt` is
  * serverTimestamp() canonically; push acks read back the local store's
  * estimate after commit (server-clock-based, and any drift is corrected by
  * the next pull re-applying the canonical value). The bills and expenses
@@ -147,7 +147,7 @@ export class FirestoreSyncTransport implements SyncTransport {
   }
 
   pushContact(payload: ContactPushPayload, baseRev: number | undefined): Promise<PushResult<ContactRecord>> {
-    // Doc id is the emailKey (§14): two devices typing the same contact converge
+    // Doc id is the emailKey: two devices typing the same contact converge
     // on one doc. The row's own uuid travels as a field and rides back out in
     // the record.
     return this.cas(`users/${payload.ownerUid}/contacts/${payload.emailKey}`, payload, baseRev, (id, d) =>
@@ -218,8 +218,8 @@ export class FirestoreSyncTransport implements SyncTransport {
 }
 
 /**
- * Publish our public profile (`users/{uid}`, §4 — written only by its owner) so
- * other devices' lazy people fetch (§3) can resolve us. Fire-and-forget from the
+ * Publish our public profile (`users/{uid}` — written only by its owner) so
+ * other devices' lazy people fetch can resolve us. Fire-and-forget from the
  * scheduler's login trigger.
  */
 export async function publishProfile(uid: string, name: string, photoUrl: string): Promise<void> {

@@ -41,7 +41,7 @@ function createStores(tables: { [s: string]: Record<number, string> }, versions:
 
 // Schema v5 introduces the sync columns (uuid/rev/updated_at/deleted_at). Rows
 // written before the upgrade need a uuid and an updated_at so the sync worker can
-// push them on its first cycle (docs/entities-sync.md §5).
+// push them on its first cycle (docs/entities-sync.md).
 const SYNC_BACKFILL_VERSION = 5;
 const SYNC_BACKFILL_TABLES = ['bill', 'expense', 'user'];
 

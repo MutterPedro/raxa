@@ -1,9 +1,9 @@
 import type { SyncMetaStore } from '../../core/sync/SyncMetaStore';
 
 /**
- * Per-collection pull cursors in localStorage (design §9 explicitly allows this
- * over a Dexie table: no schema version bump needed, and a lost cursor is
- * harmless — the next cycle re-pulls from 0 and the merge is idempotent).
+ * Per-collection pull cursors in localStorage (chosen over a Dexie
+ * table: no schema version bump needed, and a lost cursor is harmless —
+ * the next cycle re-pulls from 0 and the merge is idempotent).
  */
 export class LocalStorageSyncMetaStore implements SyncMetaStore {
   private static readonly PREFIX = 'raxa:sync:cursor:';

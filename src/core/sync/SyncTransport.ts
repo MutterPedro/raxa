@@ -25,7 +25,7 @@ export interface BillPushPayload {
 export interface PushAck {
   ok: true;
   rev: number;
-  /** Server-clock ms written into local `synced_at` and `updated_at` (§6 rewrite-after-ack). */
+  /** Server-clock ms written into local `synced_at` and `updated_at` (rewrite-after-ack). */
   serverDate: number;
 }
 
@@ -38,7 +38,7 @@ export interface PushConflict<T = BillRecord> {
 export type PushResult<T = BillRecord> = PushAck | PushConflict<T>;
 
 /**
- * An expense as stored on the server (design §4: `bills/{billUuid}/expenses/{uuid}`).
+ * An expense as stored on the server (design: `bills/{billUuid}/expenses/{uuid}`).
  * People travel as uuids, never as the device-local ints.
  */
 export interface ExpenseRecord {
@@ -46,7 +46,7 @@ export interface ExpenseRecord {
   billUuid: string;
   /**
    * Denormalized from the parent bill: Firestore cannot filter a subcollection
-   * across parents by owner, so the since-cursor pull (§9) reads it from here.
+   * across parents by owner, so the since-cursor pull reads it from here.
    */
   ownerUid: string;
   name: string;
@@ -67,7 +67,7 @@ export type ExpensePushPayload = Omit<ExpenseRecord, 'rev' | 'updatedAt'>;
 /**
  * A contact as stored on the server (`users/{ownerUid}/contacts/{emailKey}`).
  * `emailKey` is the normalized email when set — the deterministic identity that
- * makes two devices converge on one row — and the uuid otherwise (§14).
+ * makes two devices converge on one row — and the uuid otherwise.
  */
 export interface ContactRecord {
   uuid: string;
@@ -85,7 +85,7 @@ export interface ContactRecord {
 export type ContactPushPayload = Omit<ContactRecord, 'rev' | 'updatedAt'>;
 
 /**
- * A public account profile (`users/{firebaseUid}`, §4): readable by any signed-in
+ * A public account profile (`users/{firebaseUid}`): readable by any signed-in
  * user, and the only thing the server knows about people who are not our contacts.
  */
 export interface UserProfileRecord {
@@ -106,7 +106,7 @@ export interface SyncTransport {
   /** Every contact doc of this owner changed after `since`, tombstones included. */
   pullContacts(ownerUid: string, since: number): Promise<ContactRecord[]>;
   /**
-   * Profiles for the account-user uuids a pulled expense references (§3 lazy
+   * Profiles for the account-user uuids a pulled expense references (lazy
    * fetch). Ids the server does not know simply come back missing.
    */
   fetchUserProfiles(uuids: string[]): Promise<UserProfileRecord[]>;

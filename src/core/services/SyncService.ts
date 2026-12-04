@@ -20,7 +20,7 @@ import Expense from '../entities/Expense';
 import User from '../entities/User';
 import { UserService } from './UserService';
 
-/** Per-collection pull cursors (§9): each pull advances only its own key. */
+/** Per-collection pull cursors: each pull advances only its own key. */
 const CONTACTS_CURSOR = 'contacts';
 const BILLS_CURSOR = 'bills';
 const EXPENSES_CURSOR = 'expenses';
@@ -59,7 +59,7 @@ export class SyncService {
 
   /**
    * Triggers land from many places (ticker, writes, visibility); cycles
-   * serialize (§12 mutex) so two never interleave reads and bookkeeping writes.
+   * serialize (mutex) so two never interleave reads and bookkeeping writes.
    * A caller that arrives mid-cycle waits and then runs its own pass, which is
    * also what makes a post-write trigger during a cycle push the new row.
    */
@@ -83,7 +83,7 @@ export class SyncService {
     const ownerUid = logged.firebase_uid;
 
     // Pull order is dependency order too: contacts before the expenses that
-    // reference them, bills before the expenses nested under them (§9).
+    // reference them, bills before the expenses nested under them.
     await this.pullContacts(logged, result);
     await this.pullBills(logged, result);
     await this.pullExpenses(logged, result);
@@ -113,7 +113,7 @@ export class SyncService {
     const local = (await this.billRepo.find((b) => b.uuid === record.uuid))[0];
 
     if (record.deleted) {
-      // Deleted wins (§7): the tombstone only needs to live remotely, drop our row.
+      // Deleted wins: the tombstone only needs to live remotely, drop our row.
       if (local) {
         await this.billRepo.delete(local.id);
       }
@@ -151,7 +151,7 @@ export class SyncService {
   }
 
   /**
-   * Contact identity is the normalized email (§14), so a doc whose uuid we do not
+   * Contact identity is the normalized email, so a doc whose uuid we do not
    * recognize may still be *our* row written from another device: match on email
    * when there is one, on uuid otherwise. Account rows never collide here — they
    * replicate as profiles, not as contacts.
@@ -166,7 +166,7 @@ export class SyncService {
 
     if (record.deleted) {
       if (local) {
-        await this.userRepo.delete(local.id); // tombstones only need to live remotely (§8)
+        await this.userRepo.delete(local.id); // tombstones only need to live remotely
       }
       return;
     }
@@ -192,7 +192,7 @@ export class SyncService {
     for (const row of dirty) {
       const deleted = row.deleted_at !== undefined;
       if (deleted && row.rev === undefined) {
-        // Never existed remotely, so nothing to tombstone (§8): drop it for good.
+        // Never existed remotely, so nothing to tombstone: drop it for good.
         await this.billRepo.delete(row.id);
         continue;
       }
@@ -221,14 +221,14 @@ export class SyncService {
       await this.overwriteWithRemote(row, remote);
       return;
     }
-    // We are the newer side: stay dirty, take the new base, retry next cycle (§7.4).
+    // We are the newer side: stay dirty, take the new base, retry next cycle.
     await this.billRepo.setBaseRev(row.id, remote.rev);
   }
 
   /**
    * Contact rows (accounts excluded — those replicate through the account doc,
    * not here). Identity is the normalized email when there is one, the uuid
-   * otherwise (§14), so two devices adding "ana@x.com" converge on one doc.
+   * otherwise, so two devices adding "ana@x.com" converge on one doc.
    */
   private async pushContacts(ownerUid: string, result: SyncCycleResult): Promise<void> {
     const dirty = await this.userRepo.find((u) => u.synced_at === undefined && !u.firebase_uid);
@@ -236,7 +236,7 @@ export class SyncService {
     for (const row of dirty) {
       const deleted = row.deleted_at !== undefined;
       if (deleted && row.rev === undefined) {
-        await this.userRepo.delete(row.id); // never existed remotely, nothing to tombstone (§8)
+        await this.userRepo.delete(row.id); // never existed remotely, nothing to tombstone
         continue;
       }
 
@@ -306,7 +306,7 @@ export class SyncService {
 
     if (record.deleted) {
       if (local) {
-        await this.expenseRepo.delete(local.id); // tombstones only need to live remotely (§8)
+        await this.expenseRepo.delete(local.id); // tombstones only need to live remotely
       }
       return;
     }
@@ -334,7 +334,7 @@ export class SyncService {
 
   /**
    * uuid → local id for the people an expense references, lazily fetching the
-   * public profiles of account users we have never seen (§3).
+   * public profiles of account users we have never seen.
    */
   private async peopleFor(uuids: string[]): Promise<Map<string, number>> {
     const known = await this.usersByUuid(uuids);
@@ -346,7 +346,7 @@ export class SyncService {
     for (const profile of await this.transport.fetchUserProfiles(missing)) {
       const user = new User();
       user.uuid = profile.uuid;
-      user.firebase_uid = profile.uuid; // the profile doc id *is* the firebase uid (§4)
+      user.firebase_uid = profile.uuid; // the profile doc id *is* the firebase uid
       user.name = profile.name;
       user.photo_url = profile.photoUrl;
       const created = await this.userRepo.applyRemote(user);
@@ -366,7 +366,7 @@ export class SyncService {
     const [bills, users] = await Promise.all([this.billRepo.find(() => true), this.userRepo.find(() => true)]);
     const uuids = new Map<number, string | undefined>([
       ...bills.map((row) => [row.id, row.uuid] as [number, string | undefined]),
-      // Account rows travel as their firebase uid — the profile doc id (§4);
+      // Account rows travel as their firebase uid — the profile doc id;
       // contacts travel as their uuid.
       ...users.map((row) => [row.id, row.firebase_uid || row.uuid] as [number, string | undefined]),
     ]);
@@ -374,7 +374,7 @@ export class SyncService {
     for (const row of dirty) {
       const deleted = row.deleted_at !== undefined;
       if (deleted && row.rev === undefined) {
-        await this.expenseRepo.delete(row.id); // never existed remotely, nothing to tombstone (§8)
+        await this.expenseRepo.delete(row.id); // never existed remotely, nothing to tombstone
         continue;
       }
 
@@ -467,7 +467,7 @@ export class SyncService {
 
   /**
    * uuid → local id for people rows. Account rows answer to their firebase uid
-   * too — remotely, that uid *is* the identity (§4); contacts answer to their uuid.
+   * too — remotely, that uid *is* the identity; contacts answer to their uuid.
    */
   private async usersByUuid(uuids: string[]): Promise<Map<string, number>> {
     const wanted = new Set(uuids.filter(Boolean));

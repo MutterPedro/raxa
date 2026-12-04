@@ -211,7 +211,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      // LWW: the unsynced local edit loses to the newer remote row (§7.3).
+      // LWW: the unsynced local edit loses to the newer remote row.
       expect(result).toStrictEqual({ pulled: 1, pushed: 0, conflicts: 0 });
       expect(storedBill(world, billId)).toMatchObject({ name: 'Edição remota', rev: 2 });
       expect(storedBill(world, billId).synced_at).toBeDefined();
@@ -316,7 +316,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      // Deleted wins (§7.1): no argument, the row is gone.
+      // Deleted wins: no argument, the row is gone.
       expect(result.conflicts).toBe(1);
       expect(world.billConn.items).toHaveLength(0);
     });
@@ -339,7 +339,7 @@ describe('SyncService', () => {
       const first = await world.service.syncNow();
 
       expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1 });
-      // Stayed dirty, holding the fresh base revision (§7.4).
+      // Stayed dirty, holding the fresh base revision.
       expect(storedBill(world, billId)).toMatchObject({ name: 'Edição local', rev: 2 });
       expect(storedBill(world, billId).synced_at).toBeUndefined();
 
@@ -425,7 +425,7 @@ describe('SyncService', () => {
         ...remoteWrite,
       });
       // Hide the remote write behind the contacts cursor: this must reach the push
-      // as a CAS rejection instead of being pre-resolved by the pull (§9).
+      // as a CAS rejection instead of being pre-resolved by the pull.
       await world.meta.set('contacts', world.transport.contactDocs[0].updatedAt + 1);
     }
 
@@ -503,7 +503,7 @@ describe('SyncService', () => {
     it('should converge on the remote row when the same email arrived from another device #unit', async () => {
       const world = await arrange();
       await arrangeSyncedContact(world);
-      // The surviving doc carries a different uuid than our row: email is identity (§14).
+      // The surviving doc carries a different uuid than our row: email is identity.
       world.transport.remoteWrite(world.transport.contactDocs[0], { uuid: 'doc-original', name: 'Do celular' });
 
       await world.service.syncNow();
@@ -541,7 +541,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      // Pull-first (§9): no CAS rejection, the rebased push succeeds immediately.
+      // Pull-first: no CAS rejection, the rebased push succeeds immediately.
       expect(result.conflicts).toBe(0);
       expect(world.userConn.rowWhere((u) => u.id === contactId)).toMatchObject({
         name: 'Edição local',

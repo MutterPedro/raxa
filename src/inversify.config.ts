@@ -61,7 +61,7 @@ myContainer
 myContainer.bind<SessionManager>(TYPES.SessionManager).to(FirebaseSessionManager).inSingletonScope();
 
 // Sync stack. Nothing resolves these until the scheduler starts, and init only
-// starts it when SYNC_ENABLED (design §13 M4 not yet flipped for browser suites).
+// starts it when SYNC_ENABLED (not yet flipped for browser suites).
 myContainer.bind<SyncMetaStore>(TYPES.SyncMetaStore).toConstantValue(new LocalStorageSyncMetaStore());
 myContainer.bind<SyncTransport>(TYPES.SyncTransport).to(FirestoreSyncTransport).inSingletonScope();
 myContainer.bind<SyncService>(TYPES.SyncService).to(SyncService).inSingletonScope();

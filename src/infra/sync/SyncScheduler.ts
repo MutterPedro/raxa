@@ -11,13 +11,13 @@ import { TABLE_NAME } from '../../core/utils/decorators/database';
 import { TYPES } from '../di';
 import { publishProfile } from './FirestoreSyncTransport';
 
-/** Refresh triggers per design §10: 60s ticker, visibility backstop, write debounce. */
+/** Refresh triggers: 60s ticker, visibility backstop, write debounce. */
 const TICK_MS = 60_000;
 const VISIBLE_REFRESH_MS = 30_000;
 const WRITE_DEBOUNCE_MS = 5_000;
 
 /**
- * The sync worker's single scheduler (§10): every trigger funnels through
+ * The sync worker's single scheduler: every trigger funnels through
  * here, everything else just reports stimuli. Cycles run fire-and-forget —
  * the UI renders from Dexie and never waits on the network.
  */
@@ -44,7 +44,7 @@ export class SyncScheduler {
     document.addEventListener('visibilitychange', this.onVisibility);
     this.tickTimer = setInterval(() => this.trigger(), TICK_MS);
     // Login (and boot-restore, which notifies too): publish our public profile so
-    // other devices' lazy people fetch can resolve us, then sync up (§4).
+    // other devices' lazy people fetch can resolve us, then sync up.
     this.unsubscribeSession = this.userService.subscribeLoggedUser((user) => {
       if (!user?.firebase_uid) {
         return;
@@ -100,7 +100,7 @@ export class SyncScheduler {
           window.dispatchEvent(new Event(SYNCED_EVENT));
         }
       })
-      .catch(console.error); // rows stay dirty and retry on the next trigger (§9)
+      .catch(console.error); // rows stay dirty and retry on the next trigger
   }
 }
 

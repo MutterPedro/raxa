@@ -19,7 +19,7 @@ export const FIREBASE_APP_ID: string = import.meta.env.VITE_FIREBASE_APP_ID || r
 
 /**
  * The sync worker stays opt-in until the emulator suites and Firestore rules
- * ship (design §13 M4): only a build with VITE_SYNC_ENABLED=true boots it, so
+ * ship: only a build with VITE_SYNC_ENABLED=true boots it, so
  * the existing browser suites never write to the real project.
  */
 export const SYNC_ENABLED: boolean = import.meta.env.VITE_SYNC_ENABLED === 'true';
