@@ -36,6 +36,12 @@ async function arrange(): Promise<World> {
   return { scheduler, syncNow, userService, syncedSpy: currentSyncedSpy };
 }
 
+function disarrange(): void {
+  window.removeEventListener(SYNCED_EVENT, currentSyncedSpy);
+  currentSyncedSpy = undefined;
+  jest.useRealTimers();
+}
+
 const setOnline = (online: boolean): void => {
   Object.defineProperty(window.navigator, 'onLine', { value: online, configurable: true });
 };
@@ -54,9 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  window.removeEventListener(SYNCED_EVENT, currentSyncedSpy);
-  currentSyncedSpy = undefined;
-  jest.useRealTimers();
+  disarrange();
 });
 
 describe('SyncScheduler #unit', () => {
