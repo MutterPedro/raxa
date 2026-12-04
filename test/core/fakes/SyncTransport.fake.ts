@@ -90,9 +90,12 @@ export class SyncTransportFake implements SyncTransport {
     return profile;
   }
 
-  /** Simulates device B writing an existing doc: new `rev`, fresh server clock. */
+  /**
+   * Simulates device B writing an existing doc: new `rev`, fresh server clock —
+   * unless the change fixes its own `rev`/`updatedAt` (staging an older write).
+   */
   remoteWrite<T extends { rev: number; updatedAt: number }>(doc: T, changes: Partial<T> = {}): T {
-    Object.assign(doc, changes, { rev: doc.rev + 1, updatedAt: ++this.serverClock });
+    Object.assign(doc, { rev: doc.rev + 1, updatedAt: ++this.serverClock }, changes);
 
     return doc;
   }

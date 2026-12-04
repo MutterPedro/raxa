@@ -42,6 +42,16 @@ export class MemoryDBConnection<T extends object> implements DBConnection<T> {
     this.patch(entity.id, { rev } as Partial<T>);
   }
 
+  /** Test helper: the first stored row matching a predicate, if any. */
+  rowWhere(predicate: (item: WithId<T>) => boolean): WithId<T> | undefined {
+    return this.items.find(predicate);
+  }
+
+  /** Test helper: the stored rows matching a predicate, for set-shaped assertions. */
+  rowsWhere(predicate: (item: WithId<T>) => boolean): WithId<T>[] {
+    return this.items.filter(predicate);
+  }
+
   async update(id: number, data: Partial<T>): Promise<number> {
     const idx = this.indexes.get(id);
     if (idx === undefined) {

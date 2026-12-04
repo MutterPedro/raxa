@@ -761,8 +761,8 @@ describe('BillService.ts', function () {
 
       await service.deleteBill(bill.id);
 
-      expect(billConn.items.find((b) => b.id === bill.id)!.deleted_at).toBeDefined();
-      expect(expenseConn.items.find((e) => e.id === expense.id)!.deleted_at).toBeDefined();
+      expect(billConn.rowWhere((b) => b.id === bill.id)!.deleted_at).toBeDefined();
+      expect(expenseConn.rowWhere((e) => e.id === expense.id)!.deleted_at).toBeDefined();
     });
 
     it('should hide a tombstoned bill and its expenses from every read #unit', async function () {
@@ -794,10 +794,10 @@ describe('BillService.ts', function () {
 
       await service.deleteBill(99_999);
       await service.deleteBill(bill.id);
-      const firstTombstone = billConn.items.find((b) => b.id === bill.id)!.deleted_at;
+      const firstTombstone = billConn.rowWhere((b) => b.id === bill.id)!.deleted_at;
       await service.deleteBill(bill.id); // already gone for readers: no re-write
 
-      expect(billConn.items.find((b) => b.id === bill.id)!.deleted_at).toBe(firstTombstone);
+      expect(billConn.rowWhere((b) => b.id === bill.id)!.deleted_at).toBe(firstTombstone);
     });
 
     it('should tombstone a synced expense without touching its siblings #unit', async function () {
@@ -823,8 +823,8 @@ describe('BillService.ts', function () {
       await service.deleteExpense(doomed.id); // already a tombstone: no re-write
       await service.deleteExpense(99_999); // unknown id: resolves quietly
 
-      expect(expenseConn.items.find((e) => e.id === doomed.id)!.deleted_at).toBeDefined();
-      expect(expenseConn.items.find((e) => e.id === sibling.id)!.deleted_at).toBeUndefined();
+      expect(expenseConn.rowWhere((e) => e.id === doomed.id)!.deleted_at).toBeDefined();
+      expect(expenseConn.rowWhere((e) => e.id === sibling.id)!.deleted_at).toBeUndefined();
       expect(await service.getExpenses(1)).toHaveLength(1);
       expect(await service.getTotal(1)).toBe(20);
     });

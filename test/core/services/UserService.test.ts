@@ -90,7 +90,7 @@ function expectExpenseRefs(
   expenseId: number,
   refs: { payerId: number; participantIds: number[] },
 ) {
-  const row = expenseConn.items.find((e) => e.id === expenseId);
+  const row = expenseConn.rowWhere((e) => e.id === expenseId);
   expect([row?.payerId, row?.participantIds]).toEqual([refs.payerId, refs.participantIds]);
 }
 
