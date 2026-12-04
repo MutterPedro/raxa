@@ -1,6 +1,7 @@
 import { UserProps } from '../../src/core/entities';
 import { SyncService } from '../../src/core/services/SyncService';
 import { SYNCED_EVENT } from '../../src/core/sync/syncedEvent';
+import { SYNC_FAILED_EVENT, SyncStalledRow } from '../../src/core/sync/syncFailedEvent';
 import { UserService } from '../../src/core/services/UserService';
 import { MemoryDBConnection } from '../core/fakes/DBConnection.fake';
 import { ExpenseRepositoryFake } from '../core/fakes/ExpenseRepository.fake';
@@ -28,7 +29,7 @@ async function arrange(): Promise<World> {
     UserRepositoryFake.build(userConn),
     ExpenseRepositoryFake.build(MemoryDBConnection.build()),
   );
-  const syncNow = jest.fn(() => Promise.resolve({ pulled: 0, pushed: 0, conflicts: 0 }));
+  const syncNow = jest.fn(() => Promise.resolve({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] }));
   const scheduler = new SyncScheduler({ syncNow } as unknown as SyncService, userService);
   currentSyncedSpy = jest.fn();
   window.addEventListener(SYNCED_EVENT, currentSyncedSpy);
@@ -149,11 +150,40 @@ describe('SyncScheduler #unit', () => {
     await flush();
     expect(syncedSpy).not.toHaveBeenCalled();
 
-    syncNow.mockResolvedValue({ pulled: 1, pushed: 0, conflicts: 0 });
+    syncNow.mockResolvedValue({ pulled: 1, pushed: 0, conflicts: 0, stalled: [] });
     window.dispatchEvent(new Event('online'));
     await flush();
     expect(syncedSpy).toHaveBeenCalledTimes(1);
     scheduler.stop();
+  });
+
+  it('should announce stalled rows on raxa:sync-failed with their detail #unit', async () => {
+    const { scheduler, syncNow } = await arrange();
+    const stalled: SyncStalledRow[] = [{ kind: 'bill', id: 3 }];
+    const failedSpy = jest.fn();
+    window.addEventListener(SYNC_FAILED_EVENT, failedSpy);
+
+    syncNow.mockResolvedValue({ pulled: 0, pushed: 0, conflicts: 0, stalled });
+    scheduler.start();
+    await flush();
+    scheduler.stop();
+    window.removeEventListener(SYNC_FAILED_EVENT, failedSpy);
+
+    expect(failedSpy).toHaveBeenCalledTimes(1);
+    expect((failedSpy.mock.calls[0][0] as CustomEvent).detail).toEqual(stalled);
+  });
+
+  it('should stay quiet on raxa:sync-failed when no row stalled #unit', async () => {
+    const { scheduler } = await arrange();
+    const failedSpy = jest.fn();
+    window.addEventListener(SYNC_FAILED_EVENT, failedSpy);
+
+    scheduler.start();
+    await flush();
+    scheduler.stop();
+    window.removeEventListener(SYNC_FAILED_EVENT, failedSpy);
+
+    expect(failedSpy).not.toHaveBeenCalled();
   });
 
   it('should publish the profile and cycle when a login lands #unit', async () => {

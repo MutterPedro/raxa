@@ -100,6 +100,24 @@ export class SyncTransportFake implements SyncTransport {
     return doc;
   }
 
+  /** Test knob: the next `count` push calls (any kind) reject with a network error. */
+  failNextPushes(count: number): void {
+    this.pushFailuresRemaining = count;
+  }
+
+  private pushFailuresRemaining = 0;
+
+  /** Honors `failNextPushes` with one rejected-Promise push attempt. */
+  private maybeFailPush(): Promise<never> | undefined {
+    if (this.pushFailuresRemaining > 0) {
+      this.pushFailuresRemaining--;
+
+      return Promise.reject(new Error('simulated network failure'));
+    }
+
+    return undefined;
+  }
+
   pullBills(ownerUid: string, since: number): Promise<BillRecord[]> {
     this.pulls++;
 
@@ -136,6 +154,8 @@ export class SyncTransportFake implements SyncTransport {
 
   pushBill(payload: BillPushPayload, baseRev: number | undefined): Promise<PushResult> {
     this.pushes++;
+    const failed = this.maybeFailPush();
+    if (failed) return failed;
     const doc = this.docs.find((d) => d.uuid === payload.uuid);
 
     if (doc && doc.rev !== baseRev) {
@@ -152,6 +172,8 @@ export class SyncTransportFake implements SyncTransport {
 
   pushExpense(payload: ExpensePushPayload, baseRev: number | undefined): Promise<PushResult<ExpenseRecord>> {
     this.pushes++;
+    const failed = this.maybeFailPush();
+    if (failed) return failed;
     const doc = this.expenseDocs.find((d) => d.uuid === payload.uuid);
 
     if (doc && doc.rev !== baseRev) {
@@ -168,6 +190,8 @@ export class SyncTransportFake implements SyncTransport {
 
   pushContact(payload: ContactPushPayload, baseRev: number | undefined): Promise<PushResult<ContactRecord>> {
     this.pushes++;
+    const failed = this.maybeFailPush();
+    if (failed) return failed;
     const doc = this.contactDocs.find((d) => d.emailKey === payload.emailKey);
 
     if (doc && doc.rev !== baseRev) {

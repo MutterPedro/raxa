@@ -74,7 +74,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
       expect(world.transport.pulls).toBe(0);
       expect(world.transport.pushes).toBe(0);
       expect(await world.meta.get('bills')).toBe(0);
@@ -87,7 +87,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
       expect(world.transport.pulls).toBe(0);
     });
   });
@@ -119,7 +119,7 @@ describe('SyncService', () => {
       expect(maxActive).toBe(1);
       expect(firstResult.pulled).toBe(1);
       // The queued cycle ran against the advanced cursor: nothing left to pull.
-      expect(secondResult).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(secondResult).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
     });
 
     it('should keep running cycles after one fails #unit', async () => {
@@ -161,7 +161,7 @@ describe('SyncService', () => {
         updated_at: record.updatedAt,
       });
       // Cursor advanced: the same bill is not pulled twice.
-      expect(await world.service.syncNow()).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(await world.service.syncNow()).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
     });
 
     it('should overwrite a synced local row when the remote one moved on #unit', async () => {
@@ -175,7 +175,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 1, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 1, pushed: 0, conflicts: 0, stalled: [] });
       expect(world.billConn.items[0]).toMatchObject({
         name: 'Renomeado de longe',
         rev: 2,
@@ -193,7 +193,7 @@ describe('SyncService', () => {
       const result = await world.service.syncNow();
 
       // Local wins LWW, the pull rebases the CAS token and the push right after wins.
-      expect(result).toStrictEqual({ pulled: 0, pushed: 1, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 1, conflicts: 0, stalled: [] });
       expect(storedBill(world, billId)).toMatchObject({ name: 'Meu nome', rev: 3 });
       expect(storedBill(world, billId).synced_at).toBeDefined();
       expect(world.transport.docs[0].name).toBe('Meu nome');
@@ -212,7 +212,7 @@ describe('SyncService', () => {
       const result = await world.service.syncNow();
 
       // LWW: the unsynced local edit loses to the newer remote row.
-      expect(result).toStrictEqual({ pulled: 1, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 1, pushed: 0, conflicts: 0, stalled: [] });
       expect(storedBill(world, billId)).toMatchObject({ name: 'Edição remota', rev: 2 });
       expect(storedBill(world, billId).synced_at).toBeDefined();
     });
@@ -275,7 +275,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
       expect(world.transport.pushes).toBe(0);
       expect(world.transport.docs).toHaveLength(0);
       expect(world.billConn.items).toHaveLength(0);
@@ -291,6 +291,61 @@ describe('SyncService', () => {
       expect(result.pushed).toBe(1);
       expect(world.transport.docs[0].deleted).toBe(true);
       expect(world.billConn.items).toHaveLength(0);
+    });
+    it('should report a bill as stalled only on its third consecutive push failure #unit', async () => {
+      const world = await arrange();
+      const bill = await world.billService.createBill({ name: 'Jantar' });
+
+      world.transport.failNextPushes(1);
+      let result = await world.service.syncNow();
+      expect(result.stalled).toHaveLength(0);
+      expect(storedBill(world, bill.id).synced_at).toBeUndefined();
+
+      world.transport.failNextPushes(1);
+      result = await world.service.syncNow();
+      expect(result.stalled).toHaveLength(0);
+
+      world.transport.failNextPushes(1);
+      result = await world.service.syncNow();
+      expect(result.stalled).toEqual([{ kind: 'bill', id: bill.id }]);
+
+      // Once per streak: a fourth failure does not repeat the announcement.
+      world.transport.failNextPushes(1);
+      result = await world.service.syncNow();
+      expect(result.stalled).toHaveLength(0);
+    });
+
+    it('should count the stall streak from zero after a successful push #unit', async () => {
+      const world = await arrange();
+      const bill = await world.billService.createBill({ name: 'Jantar' });
+
+      world.transport.failNextPushes(2);
+      await world.service.syncNow();
+      await world.service.syncNow();
+      let result = await world.service.syncNow(); // third try lands: streak cleared with the ack
+      expect(result.pushed).toBe(1);
+
+      await world.billService.updateBill(bill.id, { name: 'Renomeado' }); // dirty again
+      world.transport.failNextPushes(2);
+      await world.service.syncNow();
+      result = await world.service.syncNow();
+      expect(result.stalled).toHaveLength(0);
+      world.transport.failNextPushes(1);
+      result = await world.service.syncNow();
+      expect(result.stalled).toEqual([{ kind: 'bill', id: bill.id }]);
+    });
+
+    it('should keep pushing the remaining rows when one errors in transit #unit', async () => {
+      const world = await arrange();
+      const doomed = await world.billService.createBill({ name: 'Falha' });
+      const survivor = await world.billService.createBill({ name: 'Segue' });
+
+      world.transport.failNextPushes(1);
+      const result = await world.service.syncNow();
+
+      expect(result.pushed).toBe(1);
+      expect(storedBill(world, doomed.id).synced_at).toBeUndefined();
+      expect(storedBill(world, survivor.id).synced_at).toBeDefined();
     });
   });
 
@@ -327,7 +382,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1, stalled: [] });
       expect(storedBill(world, billId)).toMatchObject({ name: 'Outro ganhou', rev: 2 });
       expect(storedBill(world, billId).synced_at).toBeDefined();
     });
@@ -338,7 +393,7 @@ describe('SyncService', () => {
 
       const first = await world.service.syncNow();
 
-      expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1 });
+      expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1, stalled: [] });
       // Stayed dirty, holding the fresh base revision.
       expect(storedBill(world, billId)).toMatchObject({ name: 'Edição local', rev: 2 });
       expect(storedBill(world, billId).synced_at).toBeUndefined();
@@ -393,7 +448,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
       expect(world.transport.contactDocs).toHaveLength(0);
       expect(world.userConn.rowWhere((u) => u.id === contactId)).toBeUndefined();
     });
@@ -462,13 +517,25 @@ describe('SyncService', () => {
       await arrangeContactConflict(world, contactId, { name: 'Escrita antiga', updatedAt: 12_345 });
 
       const first = await world.service.syncNow();
-      expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1 });
+      expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1, stalled: [] });
       expect(storedUser(world, contactId)).toMatchObject({ name: 'Edição local', rev: 2 });
       expect(storedUser(world, contactId).synced_at).toBeUndefined();
 
       const second = await world.service.syncNow();
       expect(second.pushed).toBe(1);
       expect(world.transport.contactDocs[0]).toMatchObject({ name: 'Edição local', rev: 3 });
+    });
+
+    it('should keep a contact dirty when its push errors in transit #unit', async () => {
+      const world = await arrange();
+      const contactId = await arrangeContact(world, 'Ana');
+
+      world.transport.failNextPushes(1);
+      const result = await world.service.syncNow();
+
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
+      expect(storedUser(world, contactId).synced_at).toBeUndefined();
+      expect(world.transport.contactDocs).toHaveLength(0);
     });
   });
 
@@ -567,7 +634,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 3, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 3, pushed: 0, conflicts: 0, stalled: [] });
       const bill = world.billConn.items[0];
       const contact = world.userConn.rowWhere((u) => u.uuid === 'c-1')!;
       expect(world.expenseConn.items[0]).toMatchObject({
@@ -912,7 +979,7 @@ describe('SyncService', () => {
 
       const result = await world.service.syncNow();
 
-      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0 });
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
       expect(world.transport.expenseDocs).toHaveLength(0);
       expect(world.expenseConn.rowWhere((e) => e.id === expense.id)).toBeUndefined();
     });
@@ -964,13 +1031,32 @@ describe('SyncService', () => {
       await arrangeExpenseConflict(world, expense.uuid!, { updatedAt: 12_345 });
 
       const first = await world.service.syncNow();
-      expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1 });
+      expect(first).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 1, stalled: [] });
       expect(storedExpense(world, expense.id)).toMatchObject({ name: 'Local', rev: 5 });
       expect(storedExpense(world, expense.id).synced_at).toBeUndefined();
 
       const second = await world.service.syncNow();
       expect(second.pushed).toBe(1);
       expect(world.transport.expenseDocs[0]).toMatchObject({ name: 'Local', rev: 6 });
+    });
+
+    it('should keep an expense dirty when its push errors in transit #unit', async () => {
+      const world = await arrange();
+      const { billId, selfId } = await arrangePeople(world);
+      const expense = await world.billService.addExpense(billId, {
+        name: 'Pizza',
+        amount: 5000,
+        date: '2026-01-01T00:00:00.000Z',
+        participantIds: [selfId],
+        payerId: selfId,
+      });
+
+      world.transport.failNextPushes(1);
+      const result = await world.service.syncNow();
+
+      expect(result).toStrictEqual({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] });
+      expect(storedExpense(world, expense.id).synced_at).toBeUndefined();
+      expect(world.transport.expenseDocs).toHaveLength(0);
     });
   });
 });

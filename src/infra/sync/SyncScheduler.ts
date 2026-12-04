@@ -2,6 +2,7 @@ import Dexie, { liveQuery } from 'dexie';
 import { inject, injectable } from 'inversify';
 
 import { SYNCED_EVENT } from '../../core/sync/syncedEvent';
+import { SYNC_FAILED_EVENT } from '../../core/sync/syncFailedEvent';
 import { SyncService } from '../../core/services/SyncService';
 import { UserService } from '../../core/services/UserService';
 import Bill from '../../core/entities/Bill';
@@ -98,6 +99,11 @@ export class SyncScheduler {
         // 60s heartbeat with nothing to do must not churn the UI.
         if (result.pulled || result.pushed || result.conflicts) {
           window.dispatchEvent(new Event(SYNCED_EVENT));
+        }
+        // Rows that just failed their third consecutive push: announce once
+        // per streak; the toast subscriber decides the words.
+        if (result.stalled.length) {
+          window.dispatchEvent(new CustomEvent(SYNC_FAILED_EVENT, { detail: result.stalled }));
         }
       })
       .catch(console.error); // rows stay dirty and retry on the next trigger

@@ -8,9 +8,11 @@ import type {
   ContactRecord,
   ExpensePushPayload,
   ExpenseRecord,
+  PushResult,
   SyncTransport,
 } from '../sync/SyncTransport';
 import type { SyncMetaStore } from '../sync/SyncMetaStore';
+import type { SyncRowKind, SyncStalledRow } from '../sync/syncFailedEvent';
 import { BillRepository } from '../repositories/BillRepository';
 import { ExpenseRepository } from '../repositories/ExpenseRepository';
 import { UserRepository } from '../repositories/UserRepository';
@@ -25,6 +27,9 @@ const CONTACTS_CURSOR = 'contacts';
 const BILLS_CURSOR = 'bills';
 const EXPENSES_CURSOR = 'expenses';
 
+/** Consecutive push failures after which a row is reported as stalled (once). */
+const STALLED_AFTER = 3;
+
 export interface SyncCycleResult {
   /** Local rows created or overwritten from remote data. */
   pulled: number;
@@ -32,6 +37,8 @@ export interface SyncCycleResult {
   pushed: number;
   /** CAS rejections resolved locally (kept, overwritten or deleted). */
   conflicts: number;
+  /** Rows whose consecutive push failures hit the stall threshold this cycle. */
+  stalled: SyncStalledRow[];
 }
 
 /**
@@ -65,6 +72,13 @@ export class SyncService {
    */
   private cycleTail: Promise<unknown> = Promise.resolve();
 
+  /**
+   * Consecutive transport-failure counts per row (`kind:id` key), surviving
+   * across cycles until a successful round trip clears them. Rows are local
+   * rows, so the key never outlives them in any meaningful way.
+   */
+  private readonly pushStreaks = new Map<string, number>();
+
   syncNow(): Promise<SyncCycleResult> {
     const cycle = this.cycleTail.then(() => this.runCycle());
     // A failed cycle must not wedge the chain behind it.
@@ -74,7 +88,7 @@ export class SyncService {
   }
 
   private async runCycle(): Promise<SyncCycleResult> {
-    const result: SyncCycleResult = { pulled: 0, pushed: 0, conflicts: 0 };
+    const result: SyncCycleResult = { pulled: 0, pushed: 0, conflicts: 0, stalled: [] };
     const logged = await this.userService.getLoggedUser();
     if (!logged || !logged.firebase_uid) {
       // No account bound: logged-out browsing keeps working, nothing to replicate.
@@ -186,6 +200,36 @@ export class SyncService {
     }
   }
 
+  /**
+   * One CAS push isolated per row: a transport error leaves the row dirty,
+   * counts its failure streak, and returns null so the cycle keeps going with
+   * the other rows. Any completed round trip — ack or CAS conflict — clears
+   * the streak: the server is reachable, the remaining disagreement is data.
+   */
+  private async attemptPush<T>(
+    kind: SyncRowKind,
+    row: { id: number },
+    push: () => Promise<PushResult<T>>,
+    result: SyncCycleResult,
+  ): Promise<PushResult<T> | null> {
+    const key = `${kind}:${row.id}`;
+    let outcome: PushResult<T>;
+    try {
+      outcome = await push();
+    } catch {
+      const streak = (this.pushStreaks.get(key) ?? 0) + 1;
+      this.pushStreaks.set(key, streak);
+      if (streak === STALLED_AFTER) {
+        result.stalled.push({ kind, id: row.id });
+      }
+
+      return null;
+    }
+    this.pushStreaks.delete(key);
+
+    return outcome;
+  }
+
   private async pushBills(ownerUid: string, result: SyncCycleResult): Promise<void> {
     const dirty = await this.billRepo.find((b) => b.synced_at === undefined);
 
@@ -197,7 +241,13 @@ export class SyncService {
         continue;
       }
 
-      const outcome = await this.transport.pushBill(this.billPayload(row, ownerUid), row.rev);
+      const outcome = await this.attemptPush(
+        'bill',
+        row,
+        () => this.transport.pushBill(this.billPayload(row, ownerUid), row.rev),
+        result,
+      );
+      if (!outcome) continue; // failed in transit: stays dirty, retries next cycle
       if (outcome.ok) {
         if (deleted) {
           await this.billRepo.delete(row.id);
@@ -240,7 +290,13 @@ export class SyncService {
         continue;
       }
 
-      const outcome = await this.transport.pushContact(this.contactPayload(row, ownerUid), row.rev);
+      const outcome = await this.attemptPush(
+        'contact',
+        row,
+        () => this.transport.pushContact(this.contactPayload(row, ownerUid), row.rev),
+        result,
+      );
+      if (!outcome) continue; // failed in transit: stays dirty, retries next cycle
       if (outcome.ok) {
         if (deleted) {
           await this.userRepo.delete(row.id);
@@ -381,7 +437,13 @@ export class SyncService {
       const payload = this.expensePayload(row, uuids, ownerUid);
       if (!payload) continue; // references unresolved: retry in a later cycle
 
-      const outcome = await this.transport.pushExpense(payload, row.rev);
+      const outcome = await this.attemptPush(
+        'expense',
+        row,
+        () => this.transport.pushExpense(payload, row.rev),
+        result,
+      );
+      if (!outcome) continue; // failed in transit: stays dirty, retries next cycle
       if (outcome.ok) {
         if (deleted) {
           await this.expenseRepo.delete(row.id);

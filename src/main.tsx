@@ -8,6 +8,7 @@ import './index.css';
 import { init } from './infra/init.ts';
 import { ServicesProvider } from './components/state/ServicesProvider.tsx';
 import { ToastProvider } from './components/common/Toast.tsx';
+import SyncStallToast from './components/common/SyncStallToast.tsx';
 
 // Render happens once boot settles (self row + session restore), but never is
 // blocked by it: a failed boot must still leave the app usable offline.
@@ -18,6 +19,7 @@ void init()
       <React.StrictMode>
         <ServicesProvider>
           <ToastProvider>
+            <SyncStallToast />
             <BrowserRouter>
               <App />
             </BrowserRouter>
