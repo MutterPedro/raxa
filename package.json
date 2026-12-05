@@ -23,8 +23,6 @@
     "test:coverage": "npm run test -- --collectCoverage",
     "test:watch": "npm run test -- --watch --testNamePattern='#unit|#sanity'",
     "test:integration": "npx playwright test",
-    "test:emulator": "playwright test --config playwright.emulator.config.ts",
-    "test:emulator:image": "podman build -t raxa-firebase-emulator test/emulator",
     "test:visual": "playwright test --config playwright.visual.config.ts",
     "test:visual:update": "playwright test --config playwright.visual.config.ts --update-snapshots",
     "preversion": "npm run lint && npm run build && npm test",

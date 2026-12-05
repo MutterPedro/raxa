@@ -9,7 +9,7 @@ Raxa is an expense-splitting app: React 19 + TypeScript + Vite SPA, offline-firs
 - `npm run lint` — ESLint with `--max-warnings 0`; Prettier violations are lint **errors** (config: `.prettierrc`, printWidth 120, single quotes). `npm run format` fixes them.
 - `npm test` — Jest (jsdom + ts-jest). Single file: `npx jest test/core/services/BillService.test.ts`; by name: `npx jest -t 'total of a bill'`.
 - `npm run test:coverage` — enforces the **95% global threshold** (branches/functions/lines/statements) on `src/core/**` (the unit-testable domain layer; `src/infra` + `src/components` run only inside browsers and are covered by the BDD/integration suites). Currently at 100%. The Jest ts-jest transform sets `emitDecoratorMetadata: false` + `importHelpers: true` so transpiled decorator helpers don't count as unreachable branches.
-- `npm run test:integration` — Playwright (`test/integration/`); auto-starts `dev:host` via `webServer` config and reuses a running one locally.
+- `npm run test:integration` — Playwright (`test/integration/`); `globalSetup` boots a Firebase emulator container (podman via its user socket, else Docker; the image builds itself from `test/emulator/Dockerfile` on first run) and `webServer` starts a dedicated `dev:host` pointed at it (never reuses a stray server — start with :5173 free). Runs entirely without Firebase secrets.
 - `npm run test:bdd` — jest-cucumber acceptance tests; starts `dev:host` itself and drives headless Chromium against it.
 - `npm run test:visual` — Playwright visual goldens (`test/visual/`, own config `playwright.visual.config.ts`; 4 projects: phone/desktop × light/dark, baselines committed in `test/visual/__screenshots__/`, includes the brand-assets smoke). After an **intentional** visual change, re-approve baselines with `npm run test:visual:update` and review the golden diff — committed goldens are the desired state by definition.
 - `npm run assets` — regenerate all brand assets: `assets:svg` (`design/assets.py`, fontTools run via `uv run --with fonttools,brotli`) then `assets:png` (`design/rasterize.mjs`, renders the SVGs with the repo's Playwright Chromium). Source of truth is `design/logo-final.html`; never hand-edit `public/brand/`, favicons, PWA icons or splash PNGs.
@@ -25,7 +25,7 @@ Four independent suites that don't overlap:
 
 ## Setup / env
 
-Requires `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` (no `.env` committed, `.gitignore` excludes `.env*`). `src/infra/env.ts` throws `ConfigError` at import time if any is missing, so dev/build/BDD/integration need them. Plain unit tests are fine without: `test/setup.ts` auto-mocks `src/infra/env` and `src/infra/firebase`.
+Requires `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` (no `.env` committed, `.gitignore` excludes `.env*`). `src/infra/env.ts` throws `ConfigError` at import time if any is missing, so dev/build/BDD need them (`test:integration` supplies emulator stand-ins itself). Plain unit tests are fine without: `test/setup.ts` auto-mocks `src/infra/env` and `src/infra/firebase`.
 
 ## Architecture
 

@@ -73,16 +73,10 @@ jobs:
 
   integration:
     runs-on: ubuntu-latest
-    # The six Firebase vars src/infra/env.ts demands — browser suites boot the real
-    # dev server, so they need them at runtime (unit tests mock env and run without).
-    # Values live in repo Secrets as FIREBASE_* (no VITE_ prefix).
-    env:
-      VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
-      VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.FIREBASE_AUTH_DOMAIN }}
-      VITE_FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
-      VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.FIREBASE_STORAGE_BUCKET }}
-      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}
-      VITE_FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+    # No Firebase secrets: the whole suite runs against the Firebase emulator
+    # container that globalSetup boots (Testcontainers uses the runner's Docker
+    # Engine; the image builds itself from test/emulator/Dockerfile), and
+    # playwright.config.ts webServer injects the emulator env vars itself.
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -91,7 +85,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
-      # playwright.config.ts webServer starts dev:host itself.
       - run: npm run test:integration
       - uses: actions/upload-artifact@v7
         if: failure()

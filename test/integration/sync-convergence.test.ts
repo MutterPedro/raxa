@@ -1,10 +1,10 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 
-import { EMULATOR } from './globalSetup';
+import { EMULATOR } from '../emulator/globalSetup';
 
 /**
- * Sync convergence against the real Firestore/Auth emulator (docs/entities-sync.md
- * M4): two browser contexts are two devices — separate IndexedDB, separate
+ * Sync convergence against the Firestore/Auth emulator (docs/entities-sync.md):
+ * two browser contexts are two devices — separate IndexedDB, separate
  * sessions — and every sync cycle is forced with `syncNow()` so ordering is
  * explicit (the scheduler's own triggers stay quiet during the test).
  * Each test signs up its own firebase account: rules are owner-scoped, so one
@@ -71,7 +71,7 @@ async function renameBill(page: Page, currentName: string, newName: string): Pro
   await expect(page.getByText(newName, { exact: true }).first()).toBeVisible();
 }
 
-test.describe('Sync across devices #emulator', () => {
+test.describe('Sync across devices #integration', () => {
   test('a bill created on device A reaches device B', async ({ browser }) => {
     const email = newEmail();
     const deviceA = await signUpDevice(await browser.newContext(), email, 'Ana Testadora');
@@ -132,7 +132,7 @@ test.describe('Sync across devices #emulator', () => {
   });
 });
 
-test.describe('Security rules v1 #emulator', () => {
+test.describe('Security rules v1 #integration', () => {
   async function emulatorSignUp(email: string): Promise<{ idToken: string; localId: string }> {
     const response = await fetch(`${EMULATOR.auth}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=emulator`, {
       method: 'POST',

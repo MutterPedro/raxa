@@ -11,6 +11,8 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './test/integration',
+  /* Boots the Firebase emulator container the whole suite runs against. */
+  globalSetup: './test/emulator/globalSetup.ts',
   /* Run tests in files in parallel */
   fullyParallel: true,
   /* Fail the build on CI if you accidentally left test.only in the source code. */
@@ -68,10 +70,27 @@ export default defineConfig({
     // },
   ],
 
-  /* Run your local dev server before starting the tests */
+  /* Dev server for the whole suite, pointed at the emulator booted by
+   * globalSetup: the tests exercise the real Firebase adapters without
+   * touching the real project (and without any Firebase secrets). Process
+   * env beats `.env` in Vite, so a local `.env` cannot leak into the run.
+   * Sync stays OFF: no scheduler, no spontaneous cycles — sync tests force
+   * every cycle through `window.getSyncService().syncNow()`. */
   webServer: {
     command: 'npm run dev:host',
+    env: {
+      VITE_FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:16099',
+      VITE_FIRESTORE_EMULATOR_HOST: '127.0.0.1:16080',
+      VITE_FIREBASE_PROJECT_ID: 'demo-raxa',
+      VITE_FIREBASE_API_KEY: 'emulator-not-a-key',
+      VITE_FIREBASE_AUTH_DOMAIN: '127.0.0.1:16099',
+      VITE_FIREBASE_STORAGE_BUCKET: 'demo-raxa.appspot.com',
+      VITE_FIREBASE_MESSAGING_SENDER_ID: '000000000000',
+      VITE_FIREBASE_APP_ID: '1:000000000000:web:emulator',
+    },
     url: 'http://127.0.0.1:5173',
-    reuseExistingServer: !process.env.CI,
+    /* Must be OUR server (it carries the emulator env): never reuse a
+     * stray one, and it must own the port (start with :5173 free). */
+    reuseExistingServer: false,
   },
 });
