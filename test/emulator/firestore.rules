@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// Rules v1 for entity sync: owner-only documents, profiles shared read-only
+// between signed-in users (lazy profile fetch needs it).
+//
+// Reading `resource.data.ownerUid` throws when the document (or its parent)
+// is missing, and a thrown property aborts the whole request instead of just
+// filtering that doc — so every owner check first asks whether the field is
+// there at all. Collection-group pulls are matched by the recursive
+// `/{path=**}/expenses` block below: Firestore evaluates a collection-group
+// query over every possible parent path, and docs whose path matches no rule
+// would deny the entire query ("No matching allow statements").
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownedByMe(resource) {
+      return signedIn() && resource != null && 'ownerUid' in resource.data && resource.data.ownerUid == request.auth.uid;
+    }
+
+    function ownedByMeOrMissing(resource) {
+      // A missing doc is `resource == null`: allow it so the push transaction
+      // can read-before-write its own not-yet-created document; every write
+      // still has to match the create/update rules, which require ownership.
+      return ownedByMe(resource) || resource == null;
+    }
+
+    // Bills are owner-only; the doc carries the owner's firebase uid.
+    match /bills/{billId} {
+      allow get: if ownedByMeOrMissing(resource);
+      allow list: if ownedByMe(resource);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if ownedByMe(resource);
+
+      // Expenses inherit the bill scope through their own denormalized ownerUid
+      // (collection-group pulls cannot ask the parent).
+      match /expenses/{expenseId} {
+        allow get: if ownedByMeOrMissing(resource);
+        allow list: if ownedByMe(resource);
+        allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+        allow update, delete: if ownedByMe(resource);
+      }
+    }
+
+    // The since-cursor pull is a collection-group query: every path a doc
+    // named `expenses` may live at needs a matching rule.
+    match /{path=**}/expenses/{expenseId} {
+      allow list, query: if ownedByMe(resource);
+    }
+
+    // Profiles: any signed-in user may read one by id; only the owner writes.
+    match /users/{uid} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow write: if signedIn() && request.auth.uid == uid;
+
+      // Contacts live under their owner's user doc, so path is the ownership.
+      match /contacts/{emailKey} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+  }
+}

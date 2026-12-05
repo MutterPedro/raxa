@@ -32,7 +32,12 @@ const config: Config = {
   maxWorkers: 1,
   maxConcurrency: 1,
   reporters: ['default'],
-  modulePathIgnorePatterns: ['<rootDir>/dist/', '<rootDir>/test/integration', '<rootDir>/test/visual'],
+  modulePathIgnorePatterns: [
+    '<rootDir>/dist/',
+    '<rootDir>/test/integration',
+    '<rootDir>/test/visual',
+    '<rootDir>/test/emulator',
+  ],
 };
 
 export default config;

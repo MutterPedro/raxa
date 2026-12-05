@@ -1,7 +1,13 @@
 import { IndexedDBConnection } from './DBConnection.ts';
 import { applyMigrations } from './migrations';
 
-import { dexieFactory, userServiceFactory, billServiceFactory, syncSchedulerFactory } from '../inversify.config';
+import {
+  dexieFactory,
+  userServiceFactory,
+  billServiceFactory,
+  syncServiceFactory,
+  syncSchedulerFactory,
+} from '../inversify.config';
 import { FirebaseSessionManager, SessionManager } from './SessionManager.ts';
 import { SYNC_ENABLED } from './env.ts';
 import { watchLocalWrites } from './sync/SyncScheduler.ts';
@@ -16,6 +22,8 @@ export async function init(): Promise<void> {
     window.createTable = createTable;
     window.doesDbExists = doesDbExists;
     window.getFirebaseSessionManager = getFirebaseSessionManager;
+    window.getSyncScheduler = syncSchedulerFactory;
+    window.getSyncService = syncServiceFactory;
     window.__seedVisualDemo = seedVisualDemo;
   }
 

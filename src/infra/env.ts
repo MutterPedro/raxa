@@ -23,3 +23,11 @@ export const FIREBASE_APP_ID: string = import.meta.env.VITE_FIREBASE_APP_ID || r
  * the existing browser suites never write to the real project.
  */
 export const SYNC_ENABLED: boolean = import.meta.env.VITE_SYNC_ENABLED === 'true';
+
+/**
+ * Emulator wiring for the sync convergence suites: when set (host:port form),
+ * firebase.ts points auth and Firestore at the emulator instead of the real
+ * project. No production build ever sets these.
+ */
+export const FIREBASE_AUTH_EMULATOR_HOST: string | undefined = import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_HOST;
+export const FIRESTORE_EMULATOR_HOST: string | undefined = import.meta.env.VITE_FIRESTORE_EMULATOR_HOST;
