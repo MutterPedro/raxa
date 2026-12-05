@@ -32,7 +32,8 @@
   },
   "overrides": {
     "brace-expansion@2": "^2.1.8",
-    "picomatch@2": "^2.3.2"
+    "picomatch@2": "^2.3.2",
+    "websocket-driver": "^0.8.3"
   },
   "dependencies": {
     "dexie": "^4.4.7",
