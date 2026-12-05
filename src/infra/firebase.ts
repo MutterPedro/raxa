@@ -23,13 +23,20 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 
-// Emulator mode (sync convergence suites): redirect before any auth/firestore
-// use. The singletons here are the same ones SessionManager (getAuth) and
+// Emulator mode (integration suites): redirect before any auth/firestore use.
+// The singletons here are the same ones SessionManager (getAuth) and
 // FirestoreSyncTransport (getFirestore) resolve, so everything follows.
-if (FIREBASE_AUTH_EMULATOR_HOST) {
-  connectAuthEmulator(getAuth(app), `http://${FIREBASE_AUTH_EMULATOR_HOST}`, { disableWarnings: true });
-}
-if (FIRESTORE_EMULATOR_HOST) {
-  const [host, port] = FIRESTORE_EMULATOR_HOST.split(':');
-  connectFirestoreEmulator(getFirestore(app), host, Number(port));
+//
+// `import.meta.env.DEV` is a build-time literal, so `vite build` strips this
+// whole block from production bundles: a leaked *_EMULATOR_HOST env var at
+// build time could never silently ship an app that sends real credentials and
+// data to that host (the emulator has no auth or transport guarantees).
+if (import.meta.env.DEV) {
+  if (FIREBASE_AUTH_EMULATOR_HOST) {
+    connectAuthEmulator(getAuth(app), `http://${FIREBASE_AUTH_EMULATOR_HOST}`, { disableWarnings: true });
+  }
+  if (FIRESTORE_EMULATOR_HOST) {
+    const [host, port] = FIRESTORE_EMULATOR_HOST.split(':');
+    connectFirestoreEmulator(getFirestore(app), host, Number(port));
+  }
 }
