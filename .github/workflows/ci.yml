@@ -96,6 +96,10 @@ jobs:
           retention-days: 7
 
   bdd:
+    # Dependabot PRs run without repo secrets, so the real-Firebase suites can
+    # only red-light there (ConfigError → blank app). The post-merge main run
+    # covers dependency bumps with secrets present.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
@@ -116,6 +120,8 @@ jobs:
       - run: npm run test:bdd
 
   visual:
+    # Same Dependabot-secrets constraint as the bdd job above.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
