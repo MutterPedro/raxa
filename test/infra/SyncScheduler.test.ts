@@ -29,7 +29,7 @@ async function arrange(): Promise<World> {
     UserRepositoryFake.build(userConn),
     ExpenseRepositoryFake.build(MemoryDBConnection.build()),
   );
-  const syncNow = jest.fn(() => Promise.resolve({ pulled: 0, pushed: 0, conflicts: 0, stalled: [] }));
+  const syncNow = jest.fn(() => Promise.resolve({ pulled: 0, pushed: 0, conflicts: 0, stalled: [], wiped: false }));
   const scheduler = new SyncScheduler({ syncNow } as unknown as SyncService, userService);
   currentSyncedSpy = jest.fn();
   window.addEventListener(SYNCED_EVENT, currentSyncedSpy);
@@ -150,8 +150,18 @@ describe('SyncScheduler #unit', () => {
     await flush();
     expect(syncedSpy).not.toHaveBeenCalled();
 
-    syncNow.mockResolvedValue({ pulled: 1, pushed: 0, conflicts: 0, stalled: [] });
+    syncNow.mockResolvedValue({ pulled: 1, pushed: 0, conflicts: 0, stalled: [], wiped: false });
     window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(syncedSpy).toHaveBeenCalledTimes(1);
+    scheduler.stop();
+  });
+
+  it('should emit raxa:synced when a cycle wiped the tables on an account switch #unit', async () => {
+    const { scheduler, syncNow, syncedSpy } = await arrange();
+    syncNow.mockResolvedValue({ pulled: 0, pushed: 0, conflicts: 0, stalled: [], wiped: true });
+
+    scheduler.start();
     await flush();
     expect(syncedSpy).toHaveBeenCalledTimes(1);
     scheduler.stop();
@@ -163,7 +173,7 @@ describe('SyncScheduler #unit', () => {
     const failedSpy = jest.fn();
     window.addEventListener(SYNC_FAILED_EVENT, failedSpy);
 
-    syncNow.mockResolvedValue({ pulled: 0, pushed: 0, conflicts: 0, stalled });
+    syncNow.mockResolvedValue({ pulled: 0, pushed: 0, conflicts: 0, stalled, wiped: false });
     scheduler.start();
     await flush();
     scheduler.stop();

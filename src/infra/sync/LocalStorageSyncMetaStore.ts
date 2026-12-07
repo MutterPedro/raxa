@@ -7,6 +7,7 @@ import type { SyncMetaStore } from '../../core/sync/SyncMetaStore';
  */
 export class LocalStorageSyncMetaStore implements SyncMetaStore {
   private static readonly PREFIX = 'raxa:sync:cursor:';
+  private static readonly BOUND_UID_KEY = 'raxa:sync:bound-uid';
 
   get(key: string): Promise<number> {
     const raw = window.localStorage.getItem(LocalStorageSyncMetaStore.PREFIX + key);
@@ -17,6 +18,16 @@ export class LocalStorageSyncMetaStore implements SyncMetaStore {
 
   set(key: string, value: number): Promise<void> {
     window.localStorage.setItem(LocalStorageSyncMetaStore.PREFIX + key, String(value));
+
+    return Promise.resolve();
+  }
+
+  getBoundUid(): Promise<string | undefined> {
+    return Promise.resolve(window.localStorage.getItem(LocalStorageSyncMetaStore.BOUND_UID_KEY) ?? undefined);
+  }
+
+  setBoundUid(uid: string): Promise<void> {
+    window.localStorage.setItem(LocalStorageSyncMetaStore.BOUND_UID_KEY, uid);
 
     return Promise.resolve();
   }

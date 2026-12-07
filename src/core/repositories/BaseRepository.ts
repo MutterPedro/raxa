@@ -140,4 +140,9 @@ export abstract class BaseRepository<T extends BaseEntity, P extends object = ob
   async delete(id: number): Promise<void> {
     await this.dbConnection.delete(id);
   }
+
+  /** Hard-delete matching rows without tombstones (account-switch wipe). */
+  async clearWhere(predicate: ItemPredicate<P>): Promise<void> {
+    await this.dbConnection.clearWhere(predicate);
+  }
 }

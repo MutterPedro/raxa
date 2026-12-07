@@ -39,6 +39,8 @@ export interface SyncCycleResult {
   conflicts: number;
   /** Rows whose consecutive push failures hit the stall threshold this cycle. */
   stalled: SyncStalledRow[];
+  /** This cycle wiped the tables because a different account than the last one logged in. */
+  wiped: boolean;
 }
 
 /**
@@ -88,13 +90,17 @@ export class SyncService {
   }
 
   private async runCycle(): Promise<SyncCycleResult> {
-    const result: SyncCycleResult = { pulled: 0, pushed: 0, conflicts: 0, stalled: [] };
+    const result: SyncCycleResult = { pulled: 0, pushed: 0, conflicts: 0, stalled: [], wiped: false };
     const logged = await this.userService.getLoggedUser();
     if (!logged || !logged.firebase_uid) {
       // No account bound: logged-out browsing keeps working, nothing to replicate.
       return result;
     }
     const ownerUid = logged.firebase_uid;
+
+    // One local database serves one account: if a different uid just logged in,
+    // wipe the previous one's rows before any pull merges or push leaks.
+    result.wiped = await this.adoptAccount(ownerUid, logged.id);
 
     // Pull order is dependency order too: contacts before the expenses that
     // reference them, bills before the expenses nested under them.
@@ -107,6 +113,34 @@ export class SyncService {
     await this.pushBills(ownerUid, result);
     await this.pushExpenses(ownerUid, result);
     return result;
+  }
+
+  /**
+   * The first login adopts whatever local rows exist ("this phone's data is
+   * mine, push it up"); a login under a _different_ uid means the device now
+   * mirrors that account — the previous one's bills, expenses, contacts and
+   * pull cursors are wiped, discarding its unsynced changes on purpose. The
+   * row of the user just logged in stays: it is the new account's profile,
+   * not the old account's data. Returns whether a wipe happened.
+   */
+  private async adoptAccount(ownerUid: string, loggedUserId: number): Promise<boolean> {
+    const bound = await this.meta.getBoundUid();
+    if (bound === ownerUid) {
+      return false;
+    }
+    const switched = bound !== undefined;
+    if (switched) {
+      await this.billRepo.clearWhere(() => true);
+      await this.expenseRepo.clearWhere(() => true);
+      await this.userRepo.clearWhere((user) => user.id !== loggedUserId);
+      await this.meta.set(BILLS_CURSOR, 0);
+      await this.meta.set(CONTACTS_CURSOR, 0);
+      await this.meta.set(EXPENSES_CURSOR, 0);
+      this.pushStreaks.clear(); // keyed by rows that no longer exist
+    }
+    await this.meta.setBoundUid(ownerUid);
+
+    return switched;
   }
 
   private async pullBills(logged: WithId<User>, result: SyncCycleResult): Promise<void> {

@@ -92,6 +92,12 @@ export class MemoryDBConnection<T extends object> implements DBConnection<T> {
     this.items.forEach((item, idx) => this.indexes.set(item.id, idx));
   }
 
+  async clearWhere(predicate: ItemPredicate<T>): Promise<void> {
+    this.items = this.items.filter((item) => !predicate(item));
+    this.indexes.clear();
+    this.items.forEach((item, idx) => this.indexes.set(item.id, idx));
+  }
+
   async list(page = 1, options?: ListOptions): Promise<WithId<T>[]> {
     return this.paginate(this.items, page, options);
   }

@@ -95,9 +95,10 @@ export class SyncScheduler {
     this.sync
       .syncNow()
       .then((result) => {
-        // Only a cycle that actually moved data invalidates the screens; the
-        // 60s heartbeat with nothing to do must not churn the UI.
-        if (result.pulled || result.pushed || result.conflicts) {
+        // Only a cycle that actually moved data (or wiped it on an account
+        // switch) invalidates the screens; the 60s heartbeat with nothing to
+        // do must not churn the UI.
+        if (result.pulled || result.pushed || result.conflicts || result.wiped) {
           window.dispatchEvent(new Event(SYNCED_EVENT));
         }
         // Rows that just failed their third consecutive push: announce once

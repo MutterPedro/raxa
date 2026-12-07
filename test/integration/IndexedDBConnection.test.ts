@@ -140,4 +140,24 @@ test.describe('IndexedDBConnection.ts', function () {
     expect(result?.[0].name).toBe('test2');
     expect(result?.[0].ownerId).toBe(15);
   });
+
+  test('it should clear rows matching a predicate from IndexedDB #integration', async ({ page }) => {
+    const result = await testWithinBrowser(page, async () => {
+      try {
+        const billTable = window.createTable<{ name: string; ownerId: number }>('bill');
+        await billTable.add({ name: 'mine', ownerId: 10 });
+        await billTable.add({ name: 'theirs', ownerId: 15 });
+        await billTable.add({ name: 'also theirs', ownerId: 15 });
+
+        await billTable.clearWhere((row) => row.ownerId === 15);
+
+        return [await billTable.all(() => true), null];
+      } catch (error) {
+        return [null, error];
+      }
+    });
+
+    expect(result).toHaveLength(1);
+    expect(result?.[0].name).toBe('mine');
+  });
 });

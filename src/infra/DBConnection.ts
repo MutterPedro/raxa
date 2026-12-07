@@ -16,6 +16,8 @@ export interface DBConnection<T extends object = object> {
   all(predicate: ItemPredicate<T>): Promise<WithId<T>[]>;
   /** How many rows exist (optionally passing the predicate). */
   count(predicate?: ItemPredicate<T>): Promise<number>;
+  /** Hard-delete every row passing a predicate (account-switch wipe — no tombstones). */
+  clearWhere(predicate: ItemPredicate<T>): Promise<void>;
 }
 
 export interface ListOptions {
@@ -57,6 +59,13 @@ export class IndexedDBConnection<T extends object> implements DBConnection<T> {
 
   async delete(id: number): Promise<void> {
     await this.table.delete(id);
+  }
+
+  async clearWhere(predicate: ItemPredicate<T>): Promise<void> {
+    await this.table
+      .toCollection()
+      .filter((row) => predicate(row as WithId<T>))
+      .delete();
   }
 
   async getById(id: number): Promise<WithId<T> | void> {

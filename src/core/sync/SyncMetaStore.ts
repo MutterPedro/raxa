@@ -6,4 +6,7 @@ export interface SyncMetaStore {
   /** The stored value, or 0 when the key was never written (full pull). */
   get(key: string): Promise<number>;
   set(key: string, value: number): Promise<void>;
+  /** The uid whose data this device's tables currently mirror, or undefined when no account has logged in here yet. */
+  getBoundUid(): Promise<string | undefined>;
+  setBoundUid(uid: string): Promise<void>;
 }
