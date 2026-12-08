@@ -6,6 +6,7 @@ import { BillRepositoryFake } from '../fakes/BillRepository.fake';
 import { MemoryDBConnection } from '../fakes/DBConnection.fake';
 import { ExpenseRepositoryFake } from '../fakes/ExpenseRepository.fake';
 import { UserRepositoryFake } from '../fakes/UserRepository.fake';
+import { rowCount, storedIds, storedRow } from '../../helpers/stored-rows';
 
 // Every case builds the same service over fakes; only the stores a test inspects and the
 // user store it shares with its own UserService differ. Keeps constructor changes from
@@ -57,8 +58,7 @@ describe('BillService.ts', function () {
       expect(bill.date.toISOString()).toBe(date.toISOString());
       expect(bill.ownerId).toBeFalsy();
       expect(bill.id).toBeGreaterThan(0);
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].id).toBe(bill.id);
+      expect(storedIds(conn)).toEqual([bill.id]);
     });
 
     it('should add a new bill belonging to a provided user #unit', async function () {
@@ -74,8 +74,7 @@ describe('BillService.ts', function () {
       expect(bill.ownerId).toBe(ownerId);
       expect(bill.id).toBeGreaterThan(0);
       expect(bill.date).toBeInstanceOf(Date);
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].id).toBe(bill.id);
+      expect(storedIds(conn)).toEqual([bill.id]);
     });
 
     it('should delete a bill #unit', async function () {
@@ -83,11 +82,11 @@ describe('BillService.ts', function () {
       const service = buildBillService({ billConn: conn });
 
       const bill = await service.createBill({ name: 'to be undone' });
-      expect(conn.items).toHaveLength(1);
+      expect(rowCount(conn)).toBe(1);
 
       await service.deleteBill(bill.id);
 
-      expect(conn.items).toHaveLength(0);
+      expect(rowCount(conn)).toBe(0);
       expect(await service.getById(bill.id)).toBeNull();
     });
 
@@ -119,14 +118,12 @@ describe('BillService.ts', function () {
         participantIds: [1],
         payerId: 1,
       });
-      expect(expenseConn.items).toHaveLength(3);
+      expect(rowCount(expenseConn)).toBe(3);
 
       await service.deleteBill(bill.id);
 
-      expect(billConn.items).toHaveLength(1);
-      expect(billConn.items[0].id).toBe(other.id);
-      expect(expenseConn.items).toHaveLength(1);
-      expect(expenseConn.items[0].id).toBe(survivor.id);
+      expect(storedIds(billConn)).toEqual([other.id]); // the other bill survives...
+      expect(storedIds(expenseConn)).toEqual([survivor.id]); // ...only its own expenses go
     });
 
     it('should delete an expense #unit', async function () {
@@ -141,11 +138,11 @@ describe('BillService.ts', function () {
         participantIds: [1, 2],
         payerId: 1,
       });
-      expect(conn.items).toHaveLength(1);
+      expect(rowCount(conn)).toBe(1);
 
       await service.deleteExpense(expense.id);
 
-      expect(conn.items).toHaveLength(0);
+      expect(rowCount(conn)).toBe(0);
       expect(await service.getExpenses(bill.id)).toHaveLength(0);
     });
 
@@ -184,7 +181,7 @@ describe('BillService.ts', function () {
       });
 
       expect(reAdded.id).not.toBe(second.id);
-      expect(conn.items).toHaveLength(2);
+      expect(rowCount(conn)).toBe(2);
       expect(await service.getTotal(bill.id)).toBe(100);
     });
 
@@ -207,8 +204,7 @@ describe('BillService.ts', function () {
       expect(expense.participantIds).toEqual([1, 2]);
       expect(expense.payerId).toBe(1);
       expect(expense.id).toBeGreaterThan(0);
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].id).toBe(expense.id);
+      expect(storedIds(conn)).toEqual([expense.id]);
     });
 
     it.each<number>([120, 50])('should calculate the total of a bill #unit', async function (expenseAmount) {
@@ -630,8 +626,7 @@ describe('BillService.ts', function () {
 
       expect(updated!.name).toBe('new name');
       expect(updated!.date.toISOString()).toBe(newDate.toISOString());
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].name).toBe('new name');
+      expect(storedRow(conn, bill.id)).toMatchObject({ name: 'new name' });
     });
 
     it('should keep the untouched values when partially updating a bill #unit', async function () {
@@ -684,8 +679,7 @@ describe('BillService.ts', function () {
       expect(updated!.date.toISOString()).toBe(newDate.toISOString());
       expect(updated!.participantIds).toEqual([1, 2, 3]);
       expect(updated!.payerId).toBe(2);
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].amount).toBe(60);
+      expect(storedRow(conn, expense.id)).toMatchObject({ amount: 60 });
     });
 
     it('should keep the payer out of the participants when updating an expense that way #unit', async function () {

@@ -7,6 +7,7 @@ import { ExpenseProps, UserProps } from '../../../src/core/entities';
 import { ExpenseRepositoryFake } from '../fakes/ExpenseRepository.fake';
 import { UserRepositoryFake } from '../fakes/UserRepository.fake';
 import { UserService } from '../../../src/core/services/UserService';
+import { onlyRow, rowCount, storedIds } from '../../helpers/stored-rows';
 
 import type { SessionCredentials } from '../../../src/infra/SessionManager';
 
@@ -77,8 +78,8 @@ async function arrangeOwnedSelf() {
 
 /** assert: only the self row remains locally, and it now carries the provider account. */
 function expectClaimedSelf(conn: MemoryDBConnection<UserProps>, creds: SessionCredentials) {
-  expect(conn.items.map((u) => u.id)).toEqual([1337]);
-  const [self] = conn.items;
+  expect(storedIds(conn)).toEqual([1337]);
+  const self = onlyRow(conn);
   expect(self.email).toBe(creds.email);
   expect(self.firebase_uid).toBe(creds.uid);
   expect(self.photo_url).toBe(creds.picture);
@@ -122,8 +123,7 @@ describe('UserService.ts', function () {
       expect(user.name).toBe(name);
       expect(user.email).toBe(email);
       expect(user.id).toBeGreaterThan(0);
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].id).toBe(user.id);
+      expect(storedIds(conn)).toEqual([user.id]);
     });
 
     it("should create the self user if it doesn't exist #unit", async function () {
@@ -134,8 +134,7 @@ describe('UserService.ts', function () {
 
       expect(self.name).toBe('Eu');
       expect(again.id).toBe(self.id);
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].id).toBe(self.id);
+      expect(storedIds(conn)).toEqual([self.id]);
     });
 
     it('should list all the users #unit', async function () {
@@ -174,8 +173,8 @@ describe('UserService.ts', function () {
       expect(user.name).toBe('Novo Nome');
       expect(user.logged_in).toBe(true);
       expect(user.firebase_uid).toBe(`uid-${email}`);
-      expect(conn.items).toHaveLength(6);
-      expect(conn.items[conn.items.length - 1].id).toBe(user.id);
+      expect(rowCount(conn)).toBe(6);
+      expect(storedIds(conn).at(-1)).toBe(user.id); // the signed-up row is the newest
       // Sign up claimed the self row: it now is this user.
       expect(await service.createSelf()).toStrictEqual(user);
     });
@@ -202,8 +201,8 @@ describe('UserService.ts', function () {
       expect(session.credentials).toEqual([{ email: user.email, password: 'some-password' }]);
       // The uid is bound to the row for later restores, and no row is added:
       // login marks the session, it does not clone the user.
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].firebase_uid).toBe(`uid-${user.email}`);
+      expect(rowCount(conn)).toBe(1);
+      expect(onlyRow(conn).firebase_uid).toBe(`uid-${user.email}`);
     });
 
     it('should claim the self row when a password login arrives without a local user #unit', async function () {
@@ -214,7 +213,7 @@ describe('UserService.ts', function () {
       expect(user.id).toBe(1337);
       expect(user.email).toBe('someone@newdevice.com');
       expect(user.logged_in).toBe(true);
-      expect(conn.items).toHaveLength(1);
+      expect(rowCount(conn)).toBe(1);
     });
 
     it('should leave local rows untouched when the password is wrong #unit', async function () {
@@ -223,8 +222,8 @@ describe('UserService.ts', function () {
 
       await expect(service.login(user.email, 'nope')).rejects.toEqual({ code: 'auth/wrong-password' });
 
-      expect(conn.items).toHaveLength(1);
-      expect(conn.items[0].email).toBe(user.email);
+      expect(rowCount(conn)).toBe(1);
+      expect(onlyRow(conn).email).toBe(user.email);
     });
 
     it('should log in with Google reusing the user that has the email #unit', async function () {
@@ -236,7 +235,7 @@ describe('UserService.ts', function () {
       expect(logged.id).toBe(user.id);
       expect(logged.logged_in).toBe(true);
       // The uid becomes the stable identity persisted on the row.
-      expect(conn.items[0].firebase_uid).toBe('ana-google-uid');
+      expect(onlyRow(conn).firebase_uid).toBe('ana-google-uid');
     });
 
     it('should log in with Google claiming the self row when the email is new locally #unit', async function () {
@@ -290,7 +289,7 @@ describe('UserService.ts', function () {
       const again = await service.restoreSession();
       expect(again?.id).toBe(self.id);
       expect(again?.photo_url).toBe(`${PROVIDER.picture}-2`);
-      expect(conn.items).toHaveLength(1);
+      expect(rowCount(conn)).toBe(1);
     });
 
     it('should create a separate row for a new google account when the self row has an owner #unit', async function () {
@@ -309,7 +308,7 @@ describe('UserService.ts', function () {
       expect(logged.id).not.toBe(self.id);
       expect(logged.name).toBe('Terceiro');
       expect(logged.photo_url).toBe(creds.picture);
-      expect(conn.items).toHaveLength(2);
+      expect(rowCount(conn)).toBe(2);
     });
 
     it('should keep both rows when the self row already belongs to another account #unit', async function () {
@@ -321,7 +320,7 @@ describe('UserService.ts', function () {
 
       // Folding now would steal another person's rows, so both stay.
       expect(logged.id).toBe(dup.id);
-      expect(world.conn.items).toHaveLength(2);
+      expect(rowCount(world.conn)).toBe(2);
     });
 
     it('should persist the Google profile picture on the user row #unit', async function () {
@@ -346,7 +345,7 @@ describe('UserService.ts', function () {
 
       await expect(service.loginWithGoogle()).rejects.toEqual({ code: 'auth/popup-closed-by-user' });
 
-      expect(conn.items).toHaveLength(0);
+      expect(rowCount(conn)).toBe(0);
     });
 
     it('should prefer the row bound to the uid over the email match on google login #unit', async function () {
@@ -360,7 +359,7 @@ describe('UserService.ts', function () {
       const logged = await service.loginWithGoogle();
 
       expect(logged.id).toBe(bound.id);
-      expect(conn.items).toHaveLength(2);
+      expect(rowCount(conn)).toBe(2);
     });
 
     it('should return nobody as the logged user before any login #unit', async function () {
@@ -433,7 +432,7 @@ describe('UserService.ts', function () {
       const restored = await service.restoreSession();
 
       expect(restored?.id).toBe(user.id);
-      expect(conn.items[0].firebase_uid).toBe('fresh-uid');
+      expect(onlyRow(conn).firebase_uid).toBe('fresh-uid');
     });
 
     it('should refresh the stored picture with the live session one when restoring #unit', async function () {
@@ -449,7 +448,7 @@ describe('UserService.ts', function () {
       const restored = await service.restoreSession();
 
       expect(restored?.photo_url).toBe('https://lh3.googleusercontent.com/a/nova');
-      expect(conn.items[0].photo_url).toBe('https://lh3.googleusercontent.com/a/nova');
+      expect(onlyRow(conn).photo_url).toBe('https://lh3.googleusercontent.com/a/nova');
     });
 
     it('should not create a user when restoring an unknown account #unit', async function () {
@@ -459,7 +458,7 @@ describe('UserService.ts', function () {
       const restored = await service.restoreSession();
 
       expect(restored).toBeNull();
-      expect(conn.items).toHaveLength(0);
+      expect(rowCount(conn)).toBe(0);
       expect(await service.getLoggedUser()).toBeNull();
     });
   });
