@@ -274,11 +274,13 @@ the only case the user can perceive. A manual "Sincronizar" affordance and an
 - Rules v1 are owner-only (§4); no anonymous access. Reads of profiles require auth.
 - **Rules/indexes deploy:** `test/emulator/firestore.rules` and
   `test/emulator/firestore.indexes.json` are the single source of truth — the
-  emulator loads them and production must deploy the very same files
-  (`firebase deploy --only firestore:rules,firestore:indexes --project <id>`,
-  run once by hand from a checkout; the composite `ownerUid + updatedAt` indexes
-  only exist once deployed, so pushing with sync enabled before that fails
-  every pull with Firestore's "missing index" error until they build).
+  emulator loads them and production runs the very same files: deployed once
+  (Dec 8) to the `(default)` Firestore database in `southamerica-east1`
+  (`firebase deploy --only firestore:rules,firestore:indexes --project raxa-d199e`
+  from `test/emulator/`), and every future rules/index change goes out through
+  that same command. The composite `ownerUid + updatedAt` indexes must exist
+  before a pull runs against the project, or every since-query fails with
+  Firestore's "missing index" error.
 
 ## 12. Testing strategy
 

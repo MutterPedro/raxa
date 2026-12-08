@@ -45,9 +45,10 @@ service cloud.firestore {
     }
 
     // The since-cursor pull is a collection-group query: every path a doc
-    // named `expenses` may live at needs a matching rule.
+    // named `expenses` may live at needs a matching rule. `list` is the
+    // permission any query (collection or collection-group) is checked against.
     match /{path=**}/expenses/{expenseId} {
-      allow list, query: if ownedByMe(resource);
+      allow list: if ownedByMe(resource);
     }
 
     // Profiles: any signed-in user may read one by id; only the owner writes.
