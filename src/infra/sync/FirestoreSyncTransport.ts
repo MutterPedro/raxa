@@ -48,8 +48,9 @@ const toMs = (value: unknown): number => (value instanceof Timestamp ? value.toM
  * serverTimestamp() canonically; push acks read back the local store's
  * estimate after commit (server-clock-based, and any drift is corrected by
  * the next pull re-applying the canonical value). The bills and expenses
- * since-queries need composite (ownerUid ASC, updatedAt ASC) indexes — those
- * live in the Firebase project, not in this repo.
+ * since-queries need composite (ownerUid ASC, updatedAt ASC) indexes — declared
+ * in `test/emulator/firestore.indexes.json`, which the emulator loads and a
+ * manual `firebase deploy` (with the project's rules) rolls out to production.
  */
 @injectable()
 export class FirestoreSyncTransport implements SyncTransport {

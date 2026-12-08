@@ -272,6 +272,13 @@ the only case the user can perceive. A manual "Sincronizar" affordance and an
   the "agent friendly" headless API phase 2 will need an explicit bypass story
   (debug token per user token), design it with that ticket.
 - Rules v1 are owner-only (§4); no anonymous access. Reads of profiles require auth.
+- **Rules/indexes deploy:** `test/emulator/firestore.rules` and
+  `test/emulator/firestore.indexes.json` are the single source of truth — the
+  emulator loads them and production must deploy the very same files
+  (`firebase deploy --only firestore:rules,firestore:indexes --project <id>`,
+  run once by hand from a checkout; the composite `ownerUid + updatedAt` indexes
+  only exist once deployed, so pushing with sync enabled before that fails
+  every pull with Firestore's "missing index" error until they build).
 
 ## 12. Testing strategy
 
