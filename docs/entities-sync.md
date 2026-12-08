@@ -196,10 +196,16 @@ spine, since merge is one function behind the port.
 - **Never-pushed tombstone shortcut:** dirty + `deleted_at` + `rev` absent → the row
   never existed remotely → hard-delete locally, no push (keeps the bill-create
   rollback flows cost-free).
-- Pushing a tombstone is the same CAS with `deleted = deleted_at`; Firestore purge of
-  old tombstones (30 days) is a scheduled function — or, v1, just leave them (rows
-  are tiny). Pulling a tombstone hard-deletes the local row (the tombstone itself
-  only needs to live remotely).
+- Pushing a tombstone is the same CAS with `deleted = true`. **v1 never purges
+  server tombstones** (rows are tiny; and keeping them forever is what makes a
+  cursor-lost full re-pull safe — no device can promise it pulled every delete,
+  so no purge window is safe). The upgrade path when storage or privacy demands
+  it is a Firestore **TTL policy** (GA, no Cloud Functions or billing change):
+  tombstones would also stamp a `deletedAt` timestamp — the TTL field must be a
+  timestamp, and `deleted` is a boolean — plus a 30d-offset policy on the
+  `bills`/`expenses` collection groups; accepted cost: a device offline longer
+  than the window can resurrect ghosts. Pulling a tombstone hard-deletes the
+  local row (the tombstone itself only needs to live remotely).
 
 ## 9. Sync cycle
 
@@ -321,7 +327,9 @@ revisiting this design; the one thing to remember when friends start is that
   "archive" feature is a separate concern to design when it comes up.)
 - **Multi-account on one device:** changing account nukes all local entities and pulls
   the logged-in user's rows from Firebase (§9). First login still adopts local data.
+- **Tombstone purge:** never on the server in v1 (§8 — any purge window is unsafe
+  because offline duration is unbounded; local rows are already GC'd when the
+  tombstone pushes or pulls). Firestore TTL is the designated upgrade path.
 
-Remaining (small, non-blocking): purge of old tombstones (scheduled function vs
-leave-forever), and where `sync_meta` cursors live (Dexie table vs localStorage) —
-both are implementation-time picks.
+Both former "remaining" items are now resolved: tombstone purge (above), and
+`sync_meta` cursors live in localStorage (`LocalStorageSyncMetaStore`, M3).
