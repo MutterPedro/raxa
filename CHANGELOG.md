@@ -7,7 +7,33 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+The connected release — accounts, search, editing and two-way sync across devices,
+live at https://ra-xa.com.
+
 ### Added
+
+- **Sync across devices** — with the `VITE_SYNC_ENABLED` flag on (set in the
+  deployed build), bills, expenses and contacts replicate through Firestore: a
+  scheduler fires on local writes, on tab focus, on network return and on a
+  periodic tick, pulling what changed since the last cursor and pushing local
+  edits with a revision-checked write. Merges are deterministic — a delete beats
+  an edit, scalar fields take the newer write, participant lists union — and the
+  loser of a collision rebases and retries instead of diverging. Deletes ride as
+  tombstones: the local row disappears once the delete is confirmed on the
+  server. A row that fails to push three times in a row surfaces a single retry
+  toast instead of failing silently. The first sign-in on a device adopts the
+  bills already stored there; signing into a different account wipes the local
+  tables and re-pulls that account's data. Open screens refetch when a cycle
+  completes.
+- **Automatic web deploys** — the app is live at https://ra-xa.com: CI runs the
+  full suite matrix on every push, and a green `main` publishes the bundle to
+  GitHub Pages.
+- **Convergence tests against a real Firestore** — the integration suite runs
+  two browser "devices" against a containerized Firebase emulator (its image is
+  content-addressed, so rules and index changes are tested, not assumed) and
+  asserts both converge after offline edits on each side.
 
 - **Route transitions and pending forms** — opening a bill (or coming back) fades the new
   screen in via the shared `fade-in` token, so route swaps read as navigation; a
@@ -41,10 +67,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Entities now carry sync status: `bill`, `expense` and `user` rows have a `synced_at`
-  timestamp (schema v4) — absent means the row has local changes not yet sent to the
-  server, and every write through a repository puts the row back to pending. Nothing
-  stamps it until the sync worker lands; this is the groundwork.
+- Entities carry sync identity and status: `bill`, `expense` and `user` rows have a
+  `synced_at` timestamp (schema v4) — absent means the row has local changes not yet
+  sent to the server, and every write through a repository puts the row back to
+  pending — plus the `uuid`, `rev`, `updated_at` and `deleted_at` columns (schema v5)
+  the sync worker replicates on.
 - The home bills list is now ordered newest first, so a freshly created bill lands at the
   top instead of the bottom.
 - The payer no longer has to be one of the expense participants. Paying on behalf of
@@ -85,6 +112,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   empty gap that pops into content.
 - Touch devices: the × that removes a participant chip now has a ~44px hit area
   (previously ~22×26px, hard to hit with a finger; the chip keeps its compact look).
+- The `Entrar` link's arrow renders as an inline SVG instead of a text glyph, which
+  drew inconsistently across platforms.
 
 ## [0.1.0] - 2026-11-15
 
@@ -115,5 +144,6 @@ design system.
 - **pt-BR everywhere it counts** — user-facing strings in Brazilian Portuguese with
   native currency/date formatting (`R$ 1.234,56`, `15/01/2026`).
 
-[unreleased]: https://github.com/MutterPedro/raxa/compare/v0.1.0...HEAD
+[unreleased]: https://github.com/MutterPedro/raxa/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/MutterPedro/raxa/releases/tag/v0.2.0
 [0.1.0]: https://github.com/MutterPedro/raxa/releases/tag/v0.1.0
